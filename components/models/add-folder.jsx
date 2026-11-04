@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import {
   Dialog,
   DialogClose,
@@ -16,45 +16,57 @@ import { Button } from "@/components/ui/button";
 
 export default function AddFolderModal({ children, onCreate }) {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
+  function handleCreate(name) {
     setOpen(false);
-    setName("");
-    onCreate?.(trimmed);
+    onCreate?.(name);
   }
 
   return (
     <Dialog open={open} onOpenChange={setOpen} disablePointerDismissal>
       <DialogTrigger render={children} />
-      <DialogPopup render={<form onSubmit={handleSubmit} />}>
+      <DialogPopup showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>Create New Folder</DialogTitle>
           <DialogDescription className="sr-only">
             Give your new folder a name.
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel className="flex flex-col gap-6">
-          <div className="space-y-2">
-            <Label>Folder Name</Label>
-            <Input
-              autoFocus
-              placeholder="Personal"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-          <Button type="submit" disabled={!name.trim()}>
-            Create
-          </Button>
-        </DialogFooter>
+        <AddFolderForm onCreate={handleCreate} />
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function AddFolderForm({ onCreate }) {
+  const [name, setName] = useState("");
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    onCreate(trimmed);
+  }
+
+  return (
+    <form className="contents" onSubmit={handleSubmit}>
+      <DialogPanel className="flex flex-col gap-6">
+        <div className="space-y-2">
+          <Label>Folder Name</Label>
+          <Input
+            autoFocus
+            placeholder="Personal"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+        <Button type="submit" disabled={!name.trim()}>
+          Create
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }

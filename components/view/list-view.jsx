@@ -2,7 +2,11 @@ import { useState } from "react";
 import Truncated from "@/components/utils/truncated";
 import ViewContextMenu from "@/components/view/view-context-menu";
 import { formatFileSize, formatDate } from "@/lib/formats";
-import { isFolderItem, getItemThumbnail, getItemTypeDisplay } from "@/lib/item-utils";
+import {
+  isFolderItem,
+  getItemThumbnail,
+  getItemTypeDisplay,
+} from "@/lib/item-utils";
 
 export default function ListView({
   data = [],
@@ -55,7 +59,9 @@ export default function ListView({
                 value={item.name}
                 className="col-span-5 lg:col-span-6 group-data-selected/item:text-info group-data-pressed/item:text-info break-all"
               />
-              <div className="col-span-2 text-muted-foreground">{formattedSize}</div>
+              <div className="col-span-2 text-muted-foreground">
+                {formattedSize}
+              </div>
               <div className="col-span-2 text-muted-foreground capitalize truncate">
                 {itemTypeDisplay}
               </div>

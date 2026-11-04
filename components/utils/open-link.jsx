@@ -1,4 +1,4 @@
-import cn from "cnfast";
+import { cn } from "@/lib/utils";
 
 export function OpenLink({ url, className, ...props }) {
   return (

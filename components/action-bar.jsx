@@ -76,7 +76,9 @@ export default function ActionBar({
           </TooltipTrigger>
           <TooltipPopup>See folders you viewed previously</TooltipPopup>
         </Tooltip>
-        <h1 className="text-sm font-medium truncate max-w-64">{currentFolderName}</h1>
+        <h1 className="text-sm font-medium truncate max-w-64">
+          {currentFolderName}
+        </h1>
       </div>
       <div className="flex items-center gap-1">
         <TooltipProvider>

@@ -24,7 +24,7 @@ export default function DeleteModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup>
+      <DialogPopup showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>Delete {type}</DialogTitle>
           <DialogDescription>
@@ -34,7 +34,7 @@ export default function DeleteModal({
             </span>{" "}
             ?
             <br />
-            This action can't be undone.
+            This action can&apos;t be undone.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

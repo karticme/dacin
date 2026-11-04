@@ -4,8 +4,8 @@ use tauri::State;
 use super::cache::{read_channel_cache, write_channel_cache};
 use super::registry::{discover_channels, ensure_unique_name};
 use super::telegram::{
-    create_private_channel, delete_telegram_channel, find_peer_by_id, peer_from_cache,
-    rename_telegram_channel,
+    channel_bare_id, create_private_channel, delete_telegram_channel, find_peer_by_id,
+    peer_from_cache, rename_telegram_channel,
 };
 
 #[tauri::command]
@@ -47,7 +47,7 @@ pub(crate) async fn create_channel(
 
     let entry = ChannelEntry {
         name,
-        channel_id: peer.id.bare_id(),
+        channel_id: channel_bare_id(&peer)?,
         access_hash: peer.auth.hash(),
         encrypted,
     };

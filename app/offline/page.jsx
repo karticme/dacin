@@ -12,43 +12,44 @@ import {
 } from "@/components/ui/empty";
 import { toastManager } from "@/components/ui/toast";
 
-import { redirect, useRouter } from "next/navigation";
-import React, { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+
+function showConnectionRestoredToast() {
+  toastManager.add({
+    id: "internet-connection",
+    type: "success",
+    title: "Connection Restored!",
+    description: " You are now online.",
+    actionProps: {
+      children: "Ok",
+      onClick: () => {
+        toastManager.close("internet-connection");
+      },
+    },
+  });
+}
 
 export default function Offline() {
   const router = useRouter();
 
   useEffect(() => {
-    const hO = () => {
-      toast();
-      redirect("/hub");
+    const handleOnline = () => {
+      showConnectionRestoredToast();
+      router.replace("/hub");
     };
-    window.addEventListener("online", hO);
-    return () => window.removeEventListener("online", hO);
-  }, []);
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [router]);
 
   function handleRefresh() {
     if (navigator.onLine) {
-      toast();
-      redirect("/hub");
+      showConnectionRestoredToast();
+      router.replace("/hub");
     } else {
       router.refresh();
     }
   }
-
-  const toast = () =>
-    toastManager.add({
-      id: "internet-connection",
-      type: "success",
-      title: "Connection Restored!",
-      description: " You are now online.",
-      actionProps: {
-        children: "Ok",
-        onClick: () => {
-          toastManager.close("internet-connection");
-        },
-      },
-    });
 
   return (
     <Empty className="h-full">

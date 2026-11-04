@@ -65,23 +65,24 @@ export default function Layout() {
     };
   }, [router]);
 
-  // Load items when activeChannel changes
-  useEffect(() => {
-    if (!activeChannel) {
-      setItems([]);
-      setCurrentFolderId("");
-      setHistory([""]);
-      setHistoryIndex(0);
-      setSearchQuery("");
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
+  // Reset channel-scoped state in the same event that switches the channel
+  function handleChannelChange(channel) {
+    setActiveChannel(channel);
+    setLoading(Boolean(channel));
     setCurrentFolderId("");
     setHistory([""]);
     setHistoryIndex(0);
     setSearchQuery("");
+    if (!channel) {
+      setItems([]);
+    }
+  }
+
+  // Load items when activeChannel changes
+  useEffect(() => {
+    if (!activeChannel) return;
+
+    let active = true;
 
     async function loadChannelData() {
       try {
@@ -301,7 +302,7 @@ export default function Layout() {
       <HubSidebar
         activeChannel={activeChannel}
         activeChannelId={activeChannel?.channel_id}
-        onChannelChange={setActiveChannel}
+        onChannelChange={handleChannelChange}
         onCreateFolder={handleCreateFolder}
         channelLoading={loading}
         searchQuery={searchQuery}

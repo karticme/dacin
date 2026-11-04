@@ -1,13 +1,14 @@
 "use client";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  MoreHorizontalIcon,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  MoreHorizontalCircle01Icon,
+} from "@hugeicons/core-free-icons";
 
 export function Pagination({ className, ...props }) {
   return (
@@ -71,7 +72,11 @@ export function PaginationPrevious({ className, ...props }) {
       size="default"
       {...props}
     >
-      <ChevronLeftIcon className="sm:-ms-1" />
+      <HugeiconsIcon
+        icon={ArrowLeft01Icon}
+        strokeWidth={2}
+        className="sm:-ms-1"
+      />
       <span className="max-sm:hidden">Previous</span>
     </PaginationLink>
   );
@@ -86,7 +91,11 @@ export function PaginationNext({ className, ...props }) {
       {...props}
     >
       <span className="max-sm:hidden">Next</span>
-      <ChevronRightIcon className="sm:-me-1" />
+      <HugeiconsIcon
+        icon={ArrowRight01Icon}
+        strokeWidth={2}
+        className="sm:-me-1"
+      />
     </PaginationLink>
   );
 }
@@ -99,7 +108,11 @@ export function PaginationEllipsis({ className, ...props }) {
       data-slot="pagination-ellipsis"
       {...props}
     >
-      <MoreHorizontalIcon className="size-5 sm:size-4" />
+      <HugeiconsIcon
+        icon={MoreHorizontalCircle01Icon}
+        strokeWidth={2}
+        className="size-5 sm:size-4"
+      />
       <span className="sr-only">More pages</span>
     </span>
   );

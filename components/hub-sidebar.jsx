@@ -62,7 +62,7 @@ import DeleteModal from "@/components/models/delete-item";
 import { toastManager } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
 import UploadStateSheet from "@/components/models/upload-state-sheet";
-import Truncated from "./utils/truncated";
+import Truncated from "@/components/utils/truncated";
 
 export default function HubSidebar({
   activeChannel,
@@ -80,7 +80,10 @@ export default function HubSidebar({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [channels, setChannels] = useState([]);
   const [localActiveChannelId, setLocalActiveChannelId] = useState(null);
-  const activeChannelId = controlledActiveChannelId ?? activeChannel?.channel_id ?? localActiveChannelId;
+  const activeChannelId =
+    controlledActiveChannelId ??
+    activeChannel?.channel_id ??
+    localActiveChannelId;
 
   function selectChannel(channel) {
     setLocalActiveChannelId(channel.channel_id);
@@ -88,7 +91,6 @@ export default function HubSidebar({
   }
 
   useEffect(() => {
-    setLoading(true);
     getProfile()
       .then((profile) => setProfile(profile))
       .catch(() => {})
@@ -290,7 +292,7 @@ export default function HubSidebar({
                     >
                       <Hugeicons icon={HardDriveIcon} /> {channel.name}
                       {channel.encrypted && (
-                        <SidebarMenuBadge className="opacity-60">
+                        <SidebarMenuBadge className="opacity-60 group-hover/menu-item:hidden group-has-data-popup-open/menu-item:hidden">
                           <Hugeicons icon={SquareLockPasswordIcon} />
                         </SidebarMenuBadge>
                       )}
@@ -440,7 +442,10 @@ function ChannelMenuItem({ channel, active, onSwitch, onRename, onDelete }) {
       <Menu>
         <MenuTrigger
           render={
-            <SidebarMenuAction className="hidden group-hover/menu-item:flex">
+            <SidebarMenuAction
+              showOnHover
+              className="data-popup-open:opacity-100"
+            >
               <Hugeicons icon={MoreVerticalIcon} />
             </SidebarMenuAction>
           }

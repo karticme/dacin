@@ -10,6 +10,11 @@ const nextConfig = {
     unoptimized: true,
   },
   assetPrefix: isProd ? undefined : `http://${internalHost}:4000`,
+  turbopack: {
+    resolveAlias: {
+      clsx: "cn",
+    },
+  },
   experimental: {
     turbopackRustReactCompiler: true,
     useOffline: true,

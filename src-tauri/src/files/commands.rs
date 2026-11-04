@@ -84,7 +84,7 @@ pub(crate) async fn rename_item(
 
     let msgs: Vec<Option<Message>> = service
         .client
-        .get_messages_by_id(peer.clone(), &[message_id])
+        .get_messages_by_id(peer, &[message_id])
         .await
         .map_err(|e| format!("Failed to get message: {e}"))?;
 
@@ -128,7 +128,7 @@ pub(crate) async fn delete_item(
 
     let msgs: Vec<Option<Message>> = service
         .client
-        .get_messages_by_id(peer.clone(), &[message_id])
+        .get_messages_by_id(peer, &[message_id])
         .await
         .map_err(|e| format!("Failed to get message: {e}"))?;
 

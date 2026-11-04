@@ -14,14 +14,26 @@ pub(crate) fn peer_from_cache(channel_id: i64, access_hash: i64) -> Result<PeerR
     Ok(PeerRef { id, auth })
 }
 
+/// Bare Telegram id of a channel reference.
+pub(crate) fn channel_bare_id(peer: &PeerRef) -> Result<i64, String> {
+    peer.id
+        .bare_id()
+        .ok_or_else(|| "Telegram channel reference has no id".to_string())
+}
+
 pub(crate) async fn find_peer_by_id(
     client: &grammers_client::Client,
     id: i64,
 ) -> Result<PeerRef, String> {
     let mut dialogs = client.iter_dialogs();
     while let Some(dialog) = dialogs.next().await.map_err(|error| error.to_string())? {
-        if let Some(peer) = dialog.peer.to_ref().await {
-            if peer.id.bare_id() == id {
+        if let Some(peer) = dialog
+            .peer
+            .to_ref()
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            if peer.id.bare_id() == Some(id) {
                 return Ok(peer);
             }
         }
@@ -40,6 +52,7 @@ async fn find_peer_by_title(
                 .peer
                 .to_ref()
                 .await
+                .map_err(|error| error.to_string())?
                 .ok_or_else(|| "Could not resolve Telegram channel".to_string());
         }
     }
@@ -61,10 +74,7 @@ async fn set_profile_image(client: &grammers_client::Client, peer: &PeerRef) -> 
     let _ = std::fs::remove_file(&path);
     client
         .invoke(&tl::functions::channels::EditPhoto {
-            channel: tl::enums::InputChannel::Channel(tl::types::InputChannel {
-                channel_id: peer.id.bare_id(),
-                access_hash: peer.auth.hash(),
-            }),
+            channel: peer.into(),
             photo: tl::enums::InputChatPhoto::InputChatUploadedPhoto(
                 tl::types::InputChatUploadedPhoto {
                     file: Some(uploaded.raw),
@@ -130,10 +140,7 @@ pub(crate) async fn create_private_channel(
         None => find_peer_by_title(client, &title).await?,
     };
 
-    let input = tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
-        channel_id: peer.id.bare_id(),
-        access_hash: peer.auth.hash(),
-    });
+    let input = tl::enums::InputPeer::from(&peer);
 
     // Prepare crypto messages upfront (CPU-only, no I/O)
     let crypto_msgs: Option<(String, String)> = if encrypted {
@@ -155,6 +162,7 @@ pub(crate) async fn create_private_channel(
     let fwd_req = tl::functions::messages::ToggleNoForwards {
         peer: input,
         enabled: true,
+        request_msg_id: None,
     };
     let fwd_fut = client.invoke(&fwd_req);
     let (img_res, fwd_res) = tokio::join!(img_fut, fwd_fut);
@@ -173,11 +181,11 @@ pub(crate) async fn create_private_channel(
     // Send crypto messages sequentially (order matters: cfg before vfy)
     if let Some((cfg_msg, vfy_msg)) = crypto_msgs {
         client
-            .send_message(peer.clone(), cfg_msg)
+            .send_message(peer, cfg_msg)
             .await
             .map_err(|error| format!("Failed to send config message: {error}"))?;
         client
-            .send_message(peer.clone(), vfy_msg)
+            .send_message(peer, vfy_msg)
             .await
             .map_err(|error| format!("Failed to send verification message: {error}"))?;
     }
@@ -192,17 +200,11 @@ pub(crate) async fn rename_telegram_channel(
     encrypted: bool,
 ) -> Result<(), String> {
     let title_req = tl::functions::channels::EditTitle {
-        channel: tl::enums::InputChannel::Channel(tl::types::InputChannel {
-            channel_id: peer.id.bare_id(),
-            access_hash: peer.auth.hash(),
-        }),
+        channel: peer.into(),
         title: channel_title(name),
     };
     let about_req = tl::functions::messages::EditChatAbout {
-        peer: tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
-            channel_id: peer.id.bare_id(),
-            access_hash: peer.auth.hash(),
-        }),
+        peer: peer.into(),
         about: channel_description(encrypted),
     };
     let title_fut = client.invoke(&title_req);
@@ -217,7 +219,7 @@ pub(crate) async fn delete_telegram_channel(
     client: &grammers_client::Client,
     peer: &PeerRef,
 ) -> Result<(), String> {
-    let channel_id = peer.id.bare_id();
+    let channel_id = channel_bare_id(peer)?;
 
     // Remove from @dacin folder first (non-fatal)
     if let Err(error) = remove_peer_from_folder(client, channel_id).await {
@@ -226,10 +228,7 @@ pub(crate) async fn delete_telegram_channel(
 
     client
         .invoke(&tl::functions::channels::DeleteChannel {
-            channel: tl::enums::InputChannel::Channel(tl::types::InputChannel {
-                channel_id,
-                access_hash: peer.auth.hash(),
-            }),
+            channel: peer.into(),
         })
         .await
         .map_err(|error| format!("Could not delete channel: {error}"))?;

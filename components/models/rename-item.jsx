@@ -3,7 +3,7 @@ import {
   SquareUnlock01Icon,
   Hugeicons,
 } from "@/components/utils/hugeicons";
-import React, { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Dialog,
   DialogClose,
@@ -28,57 +28,72 @@ export default function RenameModal({
   encrypted = false,
   onRename,
 }) {
-  const [value, setValue] = useState(name);
-
-  useEffect(() => setValue(name), [name, open]);
-
-  function handleSubmit(event) {
-    event.preventDefault();
-    const trimmed = value.trim();
-    if (!trimmed) return;
+  function handleRename(newName) {
     onOpenChange?.(false);
-    onRename?.(trimmed);
+    onRename?.(newName);
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} disablePointerDismissal>
-      <DialogPopup render={<form onSubmit={handleSubmit} />}>
+      <DialogPopup showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>Rename {type}</DialogTitle>
           <DialogDescription>
             Give your {type.toLowerCase()} a new name.
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel className="flex flex-col gap-6">
-          <div className="space-y-2">
-            <Label>{type} Name</Label>
-            <Input
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-            />
-          </div>
-          {type === "Channel" && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Hugeicons
-                icon={encrypted ? SquareLockPasswordIcon : SquareUnlock01Icon}
-                className={cn(
-                  "size-4.5",
-                  encrypted ? "text-success" : "text-destructive",
-                )}
-              />
-              {encrypted
-                ? "This channel is Encrypted."
-                : "This channel is not Encrypted."}
-            </div>
-          )}
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
-          <Button type="submit" disabled={!value.trim()}>
-            Rename
-          </Button>
-        </DialogFooter>
+        <RenameForm
+          type={type}
+          name={name}
+          encrypted={encrypted}
+          onRename={handleRename}
+        />
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function RenameForm({ type, name, encrypted, onRename }) {
+  const [value, setValue] = useState(name);
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    onRename(trimmed);
+  }
+
+  return (
+    <form className="contents" onSubmit={handleSubmit}>
+      <DialogPanel className="flex flex-col gap-6">
+        <div className="space-y-2">
+          <Label>{type} Name</Label>
+          <Input
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </div>
+        {type === "Channel" && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Hugeicons
+              icon={encrypted ? SquareLockPasswordIcon : SquareUnlock01Icon}
+              className={cn(
+                "size-4.5",
+                encrypted ? "text-success" : "text-destructive",
+              )}
+            />
+            {encrypted
+              ? "This channel is Encrypted."
+              : "This channel is not Encrypted."}
+          </div>
+        )}
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+        <Button type="submit" disabled={!value.trim()}>
+          Rename
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }

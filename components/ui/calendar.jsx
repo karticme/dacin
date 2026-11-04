@@ -1,11 +1,12 @@
 "use client";
 import { DayPicker } from "@daypicker/react";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ChevronsUpDownIcon,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  UnfoldMoreIcon,
+} from "@hugeicons/core-free-icons";
 
 const buttonClassNames =
   "relative flex size-(--cell-size) text-base sm:text-sm items-center justify-center rounded-lg text-foreground not-in-data-selected:hover:bg-accent disabled:pointer-events-none disabled:opacity-64 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
@@ -45,7 +46,7 @@ export function Calendar({
     range_middle: "range-middle",
     range_start: "range-start",
     today:
-      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:inset-s-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-primary [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
+      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-primary [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
     week_number:
       "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
     weekday:
@@ -69,7 +70,9 @@ export function Calendar({
     Chevron: ({ className, orientation, ...props }) => {
       if (orientation === "left") {
         return (
-          <ChevronLeftIcon
+          <HugeiconsIcon
+            icon={ArrowLeft01Icon}
+            strokeWidth={2}
             className={cn(className, "rtl:rotate-180")}
             {...props}
             aria-hidden="true"
@@ -79,7 +82,9 @@ export function Calendar({
 
       if (orientation === "right") {
         return (
-          <ChevronRightIcon
+          <HugeiconsIcon
+            icon={ArrowRight01Icon}
+            strokeWidth={2}
             className={cn(className, "rtl:rotate-180")}
             {...props}
             aria-hidden="true"
@@ -88,7 +93,9 @@ export function Calendar({
       }
 
       return (
-        <ChevronsUpDownIcon
+        <HugeiconsIcon
+          icon={UnfoldMoreIcon}
+          strokeWidth={2}
           className={className}
           {...props}
           aria-hidden="true"
@@ -111,8 +118,7 @@ export function Calendar({
     components: mergedComponents,
     "data-slot": "calendar",
     formatters: {
-      formatMonthDropdown: (date) =>
-        date.toLocaleString("default", { month: "short" }),
+      formatMonthDropdown: (month, dateLib) => dateLib.format(month, "LLL"),
     },
     mode,
     showOutsideDays,

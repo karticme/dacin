@@ -51,6 +51,8 @@ export function InputGroupAddon({
       data-slot="input-group-addon"
       onMouseDown={(e) => {
         const target = e.target;
+        if (!e.currentTarget.contains(target)) return;
+
         const isInteractive = target.closest(
           "button, a, input, select, textarea, [role='button'], [role='combobox'], [role='listbox'], [data-slot='select-trigger']",
         );

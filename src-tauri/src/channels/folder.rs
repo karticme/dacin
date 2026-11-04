@@ -1,6 +1,8 @@
 use grammers_client::tl;
 use grammers_session::types::PeerRef;
 
+use super::telegram::channel_bare_id;
+
 const DACIN_FOLDER_TITLE: &str = "@dacin";
 
 fn make_title(text: &str) -> tl::enums::TextWithEntities {
@@ -86,10 +88,8 @@ pub(crate) async fn add_peer_to_folder(
 ) -> Result<(), String> {
     let mut filters = get_all_filters(client).await?;
 
-    let input_peer = tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
-        channel_id: peer.id.bare_id(),
-        access_hash: peer.auth.hash(),
-    });
+    let channel_id = channel_bare_id(peer)?;
+    let input_peer = tl::enums::InputPeer::from(peer);
 
     let dacin_idx = filters
         .iter()
@@ -100,7 +100,7 @@ pub(crate) async fn add_peer_to_folder(
             // Already exists — skip if peer is already in it
             if filter_include_peers(&filters[idx])
                 .iter()
-                .any(|p| peer_channel_id(p) == Some(peer.id.bare_id()))
+                .any(|p| peer_channel_id(p) == Some(channel_id))
             {
                 return Ok(());
             }
@@ -142,7 +142,7 @@ pub(crate) async fn add_peer_to_folder(
         }
     };
 
-    eprintln!("[folder] Added channel {} to folder {}", peer.id.bare_id(), folder_id);
+    eprintln!("[folder] Added channel {channel_id} to folder {folder_id}");
     Ok(())
 }
 

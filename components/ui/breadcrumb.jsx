@@ -1,12 +1,12 @@
 "use client";
-import {
-  ArrowRight01Icon,
-  MoreHorizontalIcon,
-  Hugeicons,
-} from "@/components/utils/hugeicons";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cn } from "@/lib/utils";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  ArrowRight01Icon,
+  MoreHorizontalCircle01Icon,
+} from "@hugeicons/core-free-icons";
 
 export function Breadcrumb({ ...props }) {
   return <nav aria-label="breadcrumb" data-slot="breadcrumb" {...props} />;
@@ -16,7 +16,7 @@ export function BreadcrumbList({ className, ...props }) {
   return (
     <ol
       className={cn(
-        "wrap-break-word flex flex-wrap items-center gap-1.5 text-muted-foreground text-sm",
+        "wrap-break-word flex flex-wrap items-center gap-1.5 text-muted-foreground text-sm sm:gap-2.5",
         className,
       )}
       data-slot="breadcrumb-list"
@@ -63,12 +63,12 @@ export function BreadcrumbSeparator({ children, className, ...props }) {
   return (
     <li
       aria-hidden="true"
-      className={cn("opacity-80 [&>svg]:size-3.5", className)}
+      className={cn("opacity-80 [&>svg]:size-4", className)}
       data-slot="breadcrumb-separator"
       role="presentation"
       {...props}
     >
-      {children ?? <Hugeicons icon={ArrowRight01Icon} />}
+      {children ?? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />}
     </li>
   );
 }
@@ -82,7 +82,11 @@ export function BreadcrumbEllipsis({ className, ...props }) {
       role="presentation"
       {...props}
     >
-      <Hugeicons icon={MoreHorizontalIcon} className="size-4" />
+      <HugeiconsIcon
+        icon={MoreHorizontalCircle01Icon}
+        strokeWidth={2}
+        className="size-4"
+      />
       <span className="sr-only">More</span>
     </span>
   );

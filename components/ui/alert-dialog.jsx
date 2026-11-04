@@ -18,7 +18,7 @@ export function AlertDialogBackdrop({ className, ...props }) {
   return (
     <AlertDialogPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-50 bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        "fixed inset-0 z-50 bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute",
         className,
       )}
       data-slot="alert-dialog-backdrop"
@@ -105,7 +105,7 @@ export function AlertDialogFooter({
 export function AlertDialogTitle({ className, ...props }) {
   return (
     <AlertDialogPrimitive.Title
-      className={cn("font-semibold text-xl leading-none", className)}
+      className={cn("font-bold font-heading text-xl leading-none", className)}
       data-slot="alert-dialog-title"
       {...props}
     />

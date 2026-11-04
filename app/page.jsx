@@ -362,8 +362,8 @@ export default function Page() {
                       />
                     </Group>
                   </div>
-                  <Button type="submit" loading={busy} disabled={busy}>
-                    {busy && <Loader />} {busy ? "Sending OTP" : "Send OTP"}
+                  <Button type="submit" loading={busy}>
+                    Send OTP
                   </Button>
                 </form>
               )}
@@ -407,8 +407,8 @@ export default function Page() {
                       ))}
                     </OTPField>
                   </div>
-                  <Button type="submit" loading={busy} disabled={busy}>
-                    {busy && <Loader />} {busy ? "Verifying" : "Verify"}
+                  <Button type="submit" loading={busy}>
+                    Verify
                   </Button>
                 </form>
               )}
@@ -450,8 +450,8 @@ export default function Page() {
                       </InputGroupAddon>
                     </InputGroup>
                   </div>
-                  <Button type="submit" loading={busy} disabled={busy}>
-                    {busy ? "Checking" : "Continue"}
+                  <Button type="submit" loading={busy}>
+                    Continue
                   </Button>
                 </form>
               )}

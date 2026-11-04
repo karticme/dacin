@@ -1,11 +1,12 @@
 "use client";
-import { Cancel01Icon, Hugeicons } from "@/components/utils/hugeicons";
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 
 export const Sheet = SheetPrimitive.Root;
 
@@ -23,7 +24,7 @@ export function SheetBackdrop({ className, ...props }) {
   return (
     <SheetPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-50 bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        "fixed inset-0 z-50 bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute",
         className,
       )}
       data-slot="sheet-backdrop"
@@ -77,9 +78,9 @@ export function SheetPopup({
             side === "top" &&
               "border-b data-ending-style:-translate-y-8 data-starting-style:-translate-y-8",
             side === "left" &&
-              "w-[calc(100%-(--spacing(12)))] max-w-sm border-e data-ending-style:-translate-x-8 data-starting-style:-translate-x-8",
+              "w-[calc(100%-(--spacing(12)))] max-w-md border-e data-ending-style:-translate-x-8 data-starting-style:-translate-x-8",
             side === "right" &&
-              "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-sm border-s data-ending-style:translate-x-8 data-starting-style:translate-x-8",
+              "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s data-ending-style:translate-x-8 data-starting-style:translate-x-8",
             variant === "inset" &&
               "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
             className,
@@ -91,11 +92,11 @@ export function SheetPopup({
           {showCloseButton && (
             <SheetPrimitive.Close
               aria-label="Close"
-              className="absolute inset-e-2 top-2"
+              className="absolute end-2 top-2"
               render={<Button size="icon" variant="ghost" />}
               {...closeProps}
             >
-              <Hugeicons icon={Cancel01Icon} />
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
             </SheetPrimitive.Close>
           )}
         </SheetPrimitive.Popup>
@@ -128,7 +129,7 @@ export function SheetFooter({
 }) {
   const defaultProps = {
     className: cn(
-      "flex gap-2 px-6",
+      "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:justify-end",
       variant === "default" && "border-t bg-muted/72 py-4",
       variant === "bare" &&
         "in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pt-3 pt-4 pb-6",
@@ -147,7 +148,7 @@ export function SheetFooter({
 export function SheetTitle({ className, ...props }) {
   return (
     <SheetPrimitive.Title
-      className={cn("font-semibold text-xl leading-tight", className)}
+      className={cn("font-bold font-heading text-xl leading-none", className)}
       data-slot="sheet-title"
       {...props}
     />
@@ -174,7 +175,7 @@ export function SheetPanel({ className, scrollFade = true, render, ...props }) {
   };
 
   return (
-    <ScrollArea scrollFade={scrollFade}>
+    <ScrollArea overscrollContain scrollFade={scrollFade}>
       {useRender({
         defaultTagName: "div",
         props: mergeProps(defaultProps, props),

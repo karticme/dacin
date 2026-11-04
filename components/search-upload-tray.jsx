@@ -128,7 +128,7 @@ export default function SearchUploadTray({
           </InputGroupAddon>
           <InputGroupInput
             ref={searchInput}
-            size="xl"
+            className="*:data-[slot=input]:h-10.5 *:data-[slot=input]:leading-10.5 sm:*:data-[slot=input]:h-9.5 sm:*:data-[slot=input]:leading-9.5"
             placeholder="Search items"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

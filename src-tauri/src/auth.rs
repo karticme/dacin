@@ -264,19 +264,27 @@ pub(crate) async fn get_profile(
     }
 
     let user = service.client.get_me().await.map_err(telegram_error)?;
-    let profile = TelegramProfile {
-        id: user.id().bare_id(),
+    let mut profile = TelegramProfile {
+        id: user
+            .id()
+            .bare_id()
+            .ok_or_else(|| "Telegram did not return your account id.".to_string())?,
         first_name: user.first_name().map(str::to_owned),
         last_name: user.last_name().map(str::to_owned),
         full_name: user.full_name(),
         username: user.username().map(str::to_owned),
         phone: user.phone().map(str::to_owned),
-        photo_bytes: profile_photo_bytes(
-            &service.client,
-            grammers_client::peer::Peer::User(user).photo(false).await,
-        )
-        .await,
+        photo_bytes: None,
     };
+
+    let photo = grammers_client::peer::Peer::User(user)
+        .photo(false)
+        .await
+        .unwrap_or_else(|error| {
+            eprintln!("[auth] could not load profile photo: {error}");
+            None
+        });
+    profile.photo_bytes = profile_photo_bytes(&service.client, photo).await;
 
     Ok(profile)
 }
