@@ -37,13 +37,8 @@ pub(crate) async fn create_channel(
         ensure_unique_name(&service.client, &name, None).await?;
     }
 
-    let peer = create_private_channel(
-        &service.client,
-        &service.credentials.phone,
-        &name,
-        encrypted,
-    )
-    .await?;
+    let peer =
+        create_private_channel(&service.client, &service.phone().await?, &name, encrypted).await?;
 
     let entry = ChannelEntry {
         name,
@@ -55,7 +50,7 @@ pub(crate) async fn create_channel(
     let mut cached = read_channel_cache().unwrap_or_default();
     if !cached.iter().any(|c| c.channel_id == entry.channel_id) {
         cached.push(entry.clone());
-        cached.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+        cached.sort_by_key(|channel| channel.name.to_lowercase());
         write_channel_cache(&cached).ok();
     }
 
@@ -114,7 +109,7 @@ pub(crate) async fn rename_channel(
             c.name = updated.name.clone();
         }
     }
-    cached.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    cached.sort_by_key(|channel| channel.name.to_lowercase());
     write_channel_cache(&cached).ok();
 
     Ok(updated)

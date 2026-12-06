@@ -191,7 +191,7 @@ pub(crate) async fn setup_storage(
     }
 
     let peer = resolve_channel_peer(&service.client, channel_id, access_hash).await?;
-    let phone = service.credentials.phone.clone();
+    let phone = service.phone().await?;
 
     #[derive(serde::Deserialize)]
     struct CfgMsg {

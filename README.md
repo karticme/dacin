@@ -1,7 +1,7 @@
 <br/>
 
 <div align="center">
-  <img src="./public/dacin-logo.png" width="64">
+  <img src="./public/dacin-logo.webp" width="64">
   <h1>Dacin</h1>
   <p>
     <a href="./LICENSE">

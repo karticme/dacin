@@ -2,7 +2,6 @@ use aes_gcm::aead::{Aead, Generate, KeyInit, Nonce};
 use aes_gcm::Aes256Gcm;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
-use uuid::Uuid;
 
 /// Argon2 settings used to derive every metadata key.
 /// They are pinned explicitly so a future crate default change cannot alter derived keys
@@ -66,9 +65,10 @@ pub(crate) fn derive_key(secret: &str, salt_b64: &str) -> Result<[u8; 32], Strin
     Ok(key)
 }
 
+/// 16 bytes from the operating system's secure random number generator.
 pub(crate) fn generate_salt() -> Result<String, String> {
-    let salt_bytes = Uuid::new_v4().as_bytes().to_vec();
-    Ok(crate::util::BASE64.encode(&salt_bytes))
+    let salt = <[u8; 16]>::try_generate().map_err(|e| format!("Could not generate salt: {e}"))?;
+    Ok(crate::util::BASE64.encode(salt))
 }
 
 #[cfg(test)]
@@ -93,6 +93,14 @@ mod tests {
         let key = derive_key(LEGACY_SECRET, LEGACY_SALT_B64).unwrap();
         let plain = decrypt_b64(&key, LEGACY_BLOB_B64).unwrap();
         assert_eq!(plain, b"dacin-verification");
+    }
+
+    #[test]
+    fn salts_are_16_random_bytes() {
+        let first = generate_salt().unwrap();
+        let second = generate_salt().unwrap();
+        assert_eq!(crate::util::BASE64.decode(&first).unwrap().len(), 16);
+        assert_ne!(first, second);
     }
 
     #[test]

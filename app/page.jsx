@@ -7,9 +7,11 @@ import {
   UnfoldMoreIcon,
   Hugeicons,
 } from "@/components/utils/hugeicons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import {
   Combobox,
   ComboboxEmpty,
@@ -35,12 +37,17 @@ import { Loader } from "@/components/ui/loader";
 import { toastManager } from "@/components/ui/toast";
 import {
   checkPassword,
+  getLoginMethod,
+  resendCode,
   restoreSession,
   setCredentials,
   startAuth,
+  startQrLogin,
   submitCode,
+  waitQrLogin,
+  SESSION_ENDED_SEARCH,
 } from "@/lib/telegram";
-import { fetchAndCacheProfile } from "@/lib/utils";
+import { clearProfileCache, fetchAndCacheProfile } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Group, GroupSeparator } from "@/components/ui/group";
 
@@ -113,6 +120,20 @@ function notify(type, title) {
   toastManager.add({ type, title });
 }
 
+// Delivery kinds where Telegram will not deliver a code Dacin can receive.
+const UNDELIVERABLE_CODES = new Set(["set_up_email_required", "firebase_sms"]);
+// Delivery kinds where the code is a word or phrase instead of digits.
+const TEXT_CODES = new Set(["sms_word", "sms_phrase"]);
+// Each QR code lives about 30 seconds; stop refreshing after this many (about 5 minutes).
+const MAX_QR_CODES = 10;
+const RESEND_METHODS = {
+  sms: "SMS",
+  call: "phone call",
+  flash_call: "phone call",
+  missed_call: "phone call",
+  fragment_sms: "Fragment",
+};
+
 export default function Page() {
   const router = useRouter();
   const phoneInput = useRef(null);
@@ -126,6 +147,46 @@ export default function Page() {
   const [phase, setPhase] = useState("credentials");
   const [busy, setBusy] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [codeInfo, setCodeInfo] = useState(null);
+  const [codeMessage, setCodeMessage] = useState("");
+  const [resendAt, setResendAt] = useState(null);
+  const [now, setNow] = useState(0);
+  const [qr, setQr] = useState(null);
+  const [qrCodesShown, setQrCodesShown] = useState(0);
+  const [qrFailed, setQrFailed] = useState(false);
+
+  const deliveryKind = codeInfo?.delivery?.kind;
+  const canEnterCode = !UNDELIVERABLE_CODES.has(deliveryKind);
+  const isTextCode = TEXT_CODES.has(deliveryKind);
+  const codeLength = codeInfo?.length ?? 5;
+  const resendLabel = codeInfo?.resend ? RESEND_METHODS[codeInfo.resend] : null;
+  const resendIn = resendAt
+    ? Math.max(0, Math.ceil((resendAt - now) / 1000))
+    : 0;
+  const qrExpired = qrCodesShown > MAX_QR_CODES;
+
+  const restoreCodeStep = useEffectEvent((response) => showCodeStep(response));
+  const beginQrLogin = useEffectEvent(() => handleStartQr());
+  const onQrResponse = useEffectEvent((response) => handleQrResponse(response));
+  const onQrError = useEffectEvent((error) => {
+    console.error("[auth] wait_qr_login failed:", error);
+    notify("error", errorMessage(error));
+    setQr(null);
+    setQrFailed(true);
+  });
+
+  useEffect(() => {
+    if (window.location.search !== SESSION_ENDED_SEARCH) return;
+    clearProfileCache().catch((error) =>
+      console.error("[session] clearing the cached profile failed:", error),
+    );
+    toastManager.add({
+      id: "session-ended",
+      type: "info",
+      title: "Your Telegram session has ended. Log in again.",
+    });
+    router.replace("/");
+  }, [router]);
 
   useEffect(() => {
     let active = true;
@@ -139,9 +200,19 @@ export default function Page() {
           router.replace("/hub");
           return;
         }
-        if (response?.state === "code_sent") setPhase("code");
-        if (response?.state === "needs_password") setPhase("password");
-        if (active) setCheckingSession(false);
+
+        // Desktop builds log in only by QR code, mobile builds only by phone number.
+        const method = await getLoginMethod();
+        if (!active) return;
+        if (response?.state === "needs_password") {
+          setPhase("password");
+        } else if (method === "qr") {
+          setPhase("qr");
+          beginQrLogin();
+        } else if (response?.state === "code_sent") {
+          restoreCodeStep(response);
+        }
+        setCheckingSession(false);
       } catch (error) {
         if (!active) return;
         console.error("[session] restore_session failed:", error);
@@ -158,11 +229,112 @@ export default function Page() {
 
   useEffect(() => {
     if (phase === "password") passwordInput.current?.focus();
+    if (phase === "code") otpInput.current?.focus();
   }, [phase]);
+
+  useEffect(() => {
+    if (!resendAt) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= resendAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendAt]);
+
+  useEffect(() => {
+    if (phase !== "qr" || !qr || qrExpired) return;
+    let active = true;
+    waitQrLogin(qr.expires, qr.generation)
+      // Return the handler's promise so a failure after login reaches `catch`.
+      .then((response) => active && onQrResponse(response))
+      .catch((error) => {
+        if (active) onQrError(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [phase, qr, qrExpired]);
 
   async function finishLogin() {
     await fetchAndCacheProfile();
     router.replace("/hub");
+  }
+
+  function showCodeStep(response) {
+    const info = response.code ?? null;
+    const current = Date.now();
+    setCodeInfo(info);
+    setCodeMessage(response.message ?? "");
+    setNow(current);
+    setResendAt(info?.timeout ? current + info.timeout * 1000 : null);
+    setCode("");
+    setPhase("code");
+  }
+
+  function resetToCredentials() {
+    setPhase("credentials");
+    setPhoneNumber("");
+    setCode("");
+    setCodeInfo(null);
+    setCodeMessage("");
+    setResendAt(null);
+  }
+
+  async function handleQrResponse(response) {
+    if (response?.state === "authorized") {
+      await finishLogin();
+      return;
+    }
+    if (response?.state === "needs_password") {
+      setQr(null);
+      setPhase("password");
+      notify("success", response.message);
+      return;
+    }
+    if (response?.state === "qr_ready" && response.qr) {
+      setQr(response.qr);
+      setQrCodesShown((shown) => shown + 1);
+      setPhase("qr");
+      return;
+    }
+    notify("error", "Unable to complete this request. Please try again.");
+    setQr(null);
+    setQrFailed(true);
+  }
+
+  async function handleStartQr() {
+    // Drop the old code first so no wait starts for it.
+    setQr(null);
+    setQrFailed(false);
+    setQrCodesShown(0);
+    setBusy(true);
+    try {
+      await handleQrResponse(await startQrLogin());
+    } catch (error) {
+      console.error("[auth] start_qr_login failed:", error);
+      notify("error", errorMessage(error));
+      setQrFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResend() {
+    setBusy(true);
+    try {
+      const response = await resendCode();
+      if (response?.state === "code_sent") {
+        showCodeStep(response);
+        return;
+      }
+      notify("error", "Unable to complete this request. Please try again.");
+    } catch (error) {
+      console.error("[auth] resend_code failed:", error);
+      notify("error", errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleSendCode(event) {
@@ -190,17 +362,16 @@ export default function Page() {
         router.replace("/hub");
         return;
       }
+      if (response?.state === "needs_password") {
+        setPhase("password");
+        notify("success", response.message);
+        return;
+      }
       if (response?.state !== "code_sent") {
         notify("error", "Unable to complete this request. Please try again.");
         return;
       }
-      setCode("");
-      setPhase("code");
-      otpInput.current?.focus();
-      notify(
-        "success",
-        response?.message ?? "Verification code sent. Check Telegram.",
-      );
+      showCodeStep(response);
     } catch (error) {
       console.error("[auth] start_auth failed:", error);
       notify("error", errorMessage(error));
@@ -211,14 +382,21 @@ export default function Page() {
 
   async function handleSubmitCode(event) {
     event.preventDefault();
-    if (code.length !== 5) {
-      notify("error", "Enter the five-digit code from Telegram.");
+    const enteredCode = code.trim();
+    const expectedLength = isTextCode ? null : codeLength;
+    if (expectedLength ? enteredCode.length !== expectedLength : !enteredCode) {
+      notify(
+        "error",
+        expectedLength
+          ? `Enter the ${expectedLength}-digit code from Telegram.`
+          : "Enter the code from Telegram.",
+      );
       return;
     }
 
     setBusy(true);
     try {
-      const response = await submitCode(code);
+      const response = await submitCode(enteredCode);
       if (response?.state === "needs_password") {
         setPhase("password");
         notify("success", response.message);
@@ -267,20 +445,18 @@ export default function Page() {
         className="fixed top-0 inset-x-0 h-10 tauri-drag-region"
         data-tauri-drag-region
       />
-      <img
-        alt="Dithered Image of View from Bastei"
-        src="https://plugin-apis.vercel.app/dithered-image"
-        className="size-full border-r object-cover"
-        draggable={false}
+      <div
+        role="img"
+        aria-label="Dithered Image of View from Bastei"
+        className="size-full border-r bg-[url('https://plugin-apis.vercel.app/dithered-image')] bg-cover bg-center bg-no-repeat"
       />
       <div className="row-span-3 flex size-full md:items-center justify-center px-8 py-12">
         <div className="flex w-full max-w-80 flex-col gap-8">
           <div className="flex items-center gap-2">
-            <img
-              src="/dacin-logo.png"
-              alt="Dacin"
-              className="size-10"
-              draggable={false}
+            <div
+              role="img"
+              aria-label="Dacin Logo"
+              className="size-10 bg-[url('/dacin-logo.webp')] bg-cover bg-center bg-no-repeat"
             />
             <h1 className="text-xl font-semibold">Welcome to Dacin!</h1>
           </div>
@@ -374,43 +550,111 @@ export default function Page() {
                   onSubmit={handleSubmitCode}
                 >
                   <p className="text-sm text-muted-foreground">
-                    Check Telegram ({dialCode} {phoneNumber}) for your code.{" "}
+                    {codeMessage}{" "}
                     <button
                       type="button"
                       className="cursor-pointer text-info transition-all hover:underline underline-offset-4"
-                      onClick={() => {
-                        setPhase("credentials");
-                        setPhoneNumber("");
-                        setCode("");
-                      }}
+                      onClick={resetToCredentials}
                     >
                       Change phone number
                     </button>
                   </p>
-                  <div className="space-y-2">
-                    <Label>Enter OTP</Label>
-                    <OTPField
-                      aria-label="One-time password"
-                      length={5}
-                      size="lg"
-                      value={code}
-                      onValueChange={setCode}
-                      disabled={busy}
-                      className="[&>input]:h-11 [&>input]:w-full [&>input]:text-xl"
-                    >
-                      {[0, 1, 2, 3, 4].map((index) => (
-                        <OTPFieldInput
-                          ref={index === 0 ? otpInput : null}
-                          key={index}
-                          aria-label={`Character ${index + 1} of 5`}
+                  {canEnterCode && (
+                    <Field>
+                      <FieldLabel>
+                        {isTextCode ? "Enter the word or phrase" : "Enter OTP"}
+                      </FieldLabel>
+                      {isTextCode ? (
+                        <Input
+                          ref={otpInput}
+                          value={code}
+                          onChange={(event) => setCode(event.target.value)}
+                          autoComplete="one-time-code"
+                          disabled={busy}
                         />
-                      ))}
-                    </OTPField>
-                  </div>
-                  <Button type="submit" loading={busy}>
-                    Verify
-                  </Button>
+                      ) : (
+                        <OTPField
+                          length={codeLength}
+                          size="lg"
+                          value={code}
+                          onValueChange={setCode}
+                          disabled={busy}
+                          className="[&>input]:h-11 [&>input]:w-full [&>input]:text-xl"
+                        >
+                          {Array.from({ length: codeLength }, (_, index) => (
+                            <OTPFieldInput
+                              ref={index === 0 ? otpInput : null}
+                              key={index}
+                              aria-label={
+                                index === 0
+                                  ? undefined
+                                  : `Character ${index + 1} of ${codeLength}`
+                              }
+                            />
+                          ))}
+                        </OTPField>
+                      )}
+                    </Field>
+                  )}
+                  {canEnterCode && (
+                    <Button type="submit" loading={busy}>
+                      Verify
+                    </Button>
+                  )}
+                  {resendLabel && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy || resendIn > 0}
+                      onClick={handleResend}
+                    >
+                      {resendIn > 0
+                        ? `Send by ${resendLabel} in ${resendIn}s`
+                        : `Send by ${resendLabel} instead`}
+                    </Button>
+                  )}
                 </form>
+              )}
+
+              {phase === "qr" && (
+                <div className="flex flex-col gap-4">
+                  {qrFailed || qrExpired ? (
+                    <>
+                      <p className="text-sm text-muted-foreground">
+                        {qrFailed
+                          ? "Couldn't create a QR code."
+                          : "The QR code expired."}
+                      </p>
+                      <Button
+                        type="button"
+                        loading={busy}
+                        onClick={handleStartQr}
+                      >
+                        Show a new QR code
+                      </Button>
+                    </>
+                  ) : !qr ? (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground shimmer">
+                      <Loader /> Creating a QR code...
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm text-muted-foreground">
+                        Open Telegram on your phone, go to <span className="text-foreground">Settings → Devices →
+                        Link Desktop Device</span>, and scan this code.
+                      </p>
+                      <div
+                        role="img"
+                        aria-label="QR code for logging in with Telegram"
+                        className="self-center [&>svg]:size-40 [&>svg]:-m-2 [&>svg>*]:first:fill-transparent [&>svg>*]:last:fill-foreground"
+                        dangerouslySetInnerHTML={{ __html: qr.svg }}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        The code refreshes automatically for about 5 minutes.
+                      </p>
+                    </>
+                  )}
+                </div>
               )}
 
               {phase === "password" && (
@@ -458,12 +702,12 @@ export default function Page() {
             </>
           )}
 
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1 text-sm text-muted-foreground">
             For more check out
             <OpenLink url="https://github.com/karticme/dacin">dacin</OpenLink>
             on GitHub.
           </div>
-          <div className="-mt-4 flex items-center gap-1 text-xs text-muted-foreground">
+          <div className="-mt-4 flex items-center gap-1 text-sm text-muted-foreground">
             Made with ❤️ by
             <OpenLink url="https://x.com/karticme">@karticme</OpenLink>
           </div>

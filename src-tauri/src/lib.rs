@@ -2,6 +2,7 @@ mod auth;
 mod channels;
 pub(crate) mod crypto;
 mod files;
+mod login;
 mod types;
 pub(crate) mod util;
 
@@ -9,6 +10,9 @@ use dotenvy::dotenv;
 
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
+    if !util::is_allowed_external_url(&url) {
+        return Err("Only https links can be opened.".to_string());
+    }
     open::that(&url).map_err(|e| format!("Failed to open URL: {e}"))
 }
 
@@ -27,11 +31,16 @@ pub fn run() {
             auth::set_credentials,
             auth::start_auth,
             auth::submit_code,
+            auth::resend_code,
+            auth::login_method,
+            auth::start_qr_login,
+            auth::wait_qr_login,
             auth::check_password,
             auth::is_authorized,
             auth::get_profile,
             auth::restore_session,
             auth::sign_out,
+            auth::confirm_session_ended,
             channels::commands::get_cached_channels,
             channels::commands::create_channel,
             channels::commands::list_channels,

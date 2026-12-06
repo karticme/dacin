@@ -2,12 +2,10 @@ use crate::types::ChannelEntry;
 use crate::util;
 use std::path::PathBuf;
 
-const CHANNEL_CACHE_FILE: &str = "dacin_channels.json";
-
 fn channel_cache_path() -> Result<PathBuf, String> {
     let data_dir = util::app_data_dir()?;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    Ok(data_dir.join(CHANNEL_CACHE_FILE))
+    Ok(data_dir.join(util::CHANNEL_CACHE_FILE))
 }
 
 pub(crate) fn read_channel_cache() -> Result<Vec<ChannelEntry>, String> {

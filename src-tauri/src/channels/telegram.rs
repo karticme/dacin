@@ -8,8 +8,8 @@ use super::registry::{channel_description, channel_title};
 /// Reconstruct a `PeerRef` from cached channel_id + access_hash.
 /// This avoids a full dialog-list scan entirely.
 pub(crate) fn peer_from_cache(channel_id: i64, access_hash: i64) -> Result<PeerRef, String> {
-    let id = PeerId::channel(channel_id)
-        .ok_or_else(|| format!("Invalid channel id: {channel_id}"))?;
+    let id =
+        PeerId::channel(channel_id).ok_or_else(|| format!("Invalid channel id: {channel_id}"))?;
     let auth = PeerAuth::from_hash(access_hash);
     Ok(PeerRef { id, auth })
 }
@@ -112,26 +112,22 @@ pub(crate) async fn create_private_channel(
         .map_err(|error| format!("Could not create channel: {error}"))?;
 
     let peer = match updates {
-        tl::enums::Updates::Updates(u) => {
-            u.chats.into_iter().find_map(|chat| match chat {
-                tl::enums::Chat::Channel(c) => {
-                    let id = grammers_session::types::PeerId::channel(c.id)?;
-                    let auth = grammers_session::types::PeerAuth::from_hash(c.access_hash?);
-                    Some(grammers_session::types::PeerRef { id, auth })
-                }
-                _ => None,
-            })
-        }
-        tl::enums::Updates::Combined(u) => {
-            u.chats.into_iter().find_map(|chat| match chat {
-                tl::enums::Chat::Channel(c) => {
-                    let id = grammers_session::types::PeerId::channel(c.id)?;
-                    let auth = grammers_session::types::PeerAuth::from_hash(c.access_hash?);
-                    Some(grammers_session::types::PeerRef { id, auth })
-                }
-                _ => None,
-            })
-        }
+        tl::enums::Updates::Updates(u) => u.chats.into_iter().find_map(|chat| match chat {
+            tl::enums::Chat::Channel(c) => {
+                let id = grammers_session::types::PeerId::channel(c.id)?;
+                let auth = grammers_session::types::PeerAuth::from_hash(c.access_hash?);
+                Some(grammers_session::types::PeerRef { id, auth })
+            }
+            _ => None,
+        }),
+        tl::enums::Updates::Combined(u) => u.chats.into_iter().find_map(|chat| match chat {
+            tl::enums::Chat::Channel(c) => {
+                let id = grammers_session::types::PeerId::channel(c.id)?;
+                let auth = grammers_session::types::PeerAuth::from_hash(c.access_hash?);
+                Some(grammers_session::types::PeerRef { id, auth })
+            }
+            _ => None,
+        }),
         _ => None,
     };
 

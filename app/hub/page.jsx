@@ -27,6 +27,7 @@ import AddFolderModal from "@/components/models/add-folder";
 import { toastManager } from "@/components/ui/toast";
 import {
   restoreSession,
+  verifySession,
   setupStorage,
   listFiles,
   createFolder,
@@ -49,13 +50,21 @@ export default function Layout() {
   const [history, setHistory] = useState([""]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [authorized, setAuthorized] = useState(false);
 
   // Auth guard: verify session marker on mount
   useEffect(() => {
     let active = true;
     restoreSession()
       .then((res) => {
-        if (active && res?.state !== "authorized") router.replace("/");
+        if (!active) return;
+        if (res?.state !== "authorized") {
+          router.replace("/");
+          return;
+        }
+        setAuthorized(true);
+        // The fast startup trusts the local logged-in marker; confirm with Telegram meanwhile.
+        verifySession();
       })
       .catch(() => {
         if (active) router.replace("/");
@@ -297,6 +306,15 @@ export default function Layout() {
     }
   };
 
+  // Nothing that talks to Telegram renders until the session is confirmed.
+  if (!authorized) {
+    return (
+      <div className="flex size-full items-center justify-center">
+        <Loader className="size-5" />
+      </div>
+    );
+  }
+
   return (
     <SidebarProvider>
       <HubSidebar
@@ -335,7 +353,7 @@ export default function Layout() {
             <Empty className="h-[calc(100vh-80px)]">
               <EmptyHeader>
                 <img
-                  src="https://i.giphy.com/Az1CJ2MEjmsp2.webp"
+                  src="/empty-folder.webp"
                   alt="Empty folder"
                   className="h-28 rounded-sm mb-6"
                   draggable={false}

@@ -165,7 +165,8 @@ pub(crate) async fn remove_peer_from_folder(
 
     if let tl::enums::DialogFilter::Filter(ref mut f) = filters[idx] {
         let before = f.include_peers.len();
-        f.include_peers.retain(|p| peer_channel_id(p) != Some(channel_id));
+        f.include_peers
+            .retain(|p| peer_channel_id(p) != Some(channel_id));
         if f.include_peers.len() == before {
             return Ok(());
         }

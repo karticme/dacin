@@ -9,7 +9,7 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
-  assetPrefix: isProd ? undefined : `http://${internalHost}:4000`,
+  assetPrefix: isProd ? undefined : `http://${internalHost}:1208`,
   turbopack: {
     resolveAlias: {
       clsx: "cn",

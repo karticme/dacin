@@ -1,11 +1,23 @@
+use crate::login::{self, LoginMethod, LoginStep};
 use crate::types::*;
 use crate::util;
 use grammers_client::SignInError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// After Telegram confirms the session is active, skip re-checking for this long.
+const SESSION_CONFIRMATION_COOLDOWN: Duration = Duration::from_secs(30);
 use tauri::State;
 
 fn telegram_error(error: impl std::fmt::Display) -> String {
     let detail = error.to_string().to_uppercase();
+
+    // Keep Telegram's error name so the frontend can recognise an ended session.
+    if let Some(name) = login::SESSION_ENDED_ERRORS
+        .iter()
+        .find(|name| detail.contains(*name))
+    {
+        return format!("Your Telegram session has ended ({name}). Log in again.");
+    }
 
     if detail.contains("PHONE_NUMBER_UNOCCUPIED") {
         "Account with this number does not exist. Make sure you entered the correct number."
@@ -82,9 +94,7 @@ pub(crate) async fn set_credentials(
         return Err("Enter a valid phone number with the correct country code.".to_string());
     }
 
-    let credentials = StoredCredentials { phone };
-    let service = state.set_service(credentials).await?;
-    util::save_credentials(&service.credentials).await?;
+    let service = state.set_service(phone).await?;
 
     match check_authorized(&service.client).await? {
         Some(true) => Ok(authorized_message()),
@@ -102,18 +112,31 @@ pub(crate) async fn start_auth(state: State<'_, TelegramState>) -> Result<AuthRe
         return Ok(authorized_message());
     }
 
-    let token = service
-        .client
-        .request_login_code(&service.credentials.phone, &util::telegram_api_hash()?)
+    let step = login::send_code(
+        &service,
+        &service.phone().await?,
+        util::telegram_api_id()?,
+        &util::telegram_api_hash()?,
+    )
+    .await
+    .map_err(telegram_error)?;
+    apply_step(&service, step).await
+}
+
+#[tauri::command]
+pub(crate) async fn resend_code(state: State<'_, TelegramState>) -> Result<AuthResponse, String> {
+    let service = state.service().await?;
+    let pending = service
+        .pending_code
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "Request a login code before asking for another one".to_string())?;
+
+    let step = login::resend_code(&service, &pending)
         .await
         .map_err(telegram_error)?;
-    *service.login_token.lock().await = Some(token);
-    *service.password_token.lock().await = None;
-
-    Ok(util::status(
-        AuthState::CodeSent,
-        "Telegram sent a login code. Enter it to continue.",
-    ))
+    apply_step(&service, step).await
 }
 
 #[tauri::command]
@@ -122,41 +145,103 @@ pub(crate) async fn submit_code(
     state: State<'_, TelegramState>,
 ) -> Result<AuthResponse, String> {
     let service = state.service().await?;
-    let token = service
-        .login_token
+    let pending = service
+        .pending_code
         .lock()
         .await
-        .take()
+        .clone()
         .ok_or_else(|| "Request a login code before submitting it".to_string())?;
 
-    match service.client.sign_in(&token, &code).await {
-        Ok(_) => {
+    match login::sign_in(&service, &pending, &code).await {
+        Ok(step) => apply_step(&service, step).await,
+        Err(error) => {
+            if error.is("PHONE_CODE_EXPIRED") {
+                *service.pending_code.lock().await = None;
+            }
+            Err(telegram_error(error))
+        }
+    }
+}
+
+/// Desktop builds log in by QR code; mobile builds by phone number and code.
+#[tauri::command]
+pub(crate) fn login_method() -> LoginMethod {
+    LoginMethod::for_platform(cfg!(mobile))
+}
+
+#[tauri::command]
+pub(crate) async fn start_qr_login(
+    state: State<'_, TelegramState>,
+) -> Result<AuthResponse, String> {
+    let service = state.service().await?;
+    qr_login_step(&service).await
+}
+
+#[tauri::command]
+pub(crate) async fn wait_qr_login(
+    expires: i32,
+    generation: u64,
+    state: State<'_, TelegramState>,
+) -> Result<AuthResponse, String> {
+    let service = state.service().await?;
+    login::wait_for_qr_scan(&service, expires, generation).await;
+    qr_login_step(&service).await
+}
+
+async fn qr_login_step(service: &TelegramService) -> Result<AuthResponse, String> {
+    if matches!(check_authorized(&service.client).await?, Some(true)) {
+        return Ok(authorized_message());
+    }
+
+    let step = login::export_qr(
+        service,
+        util::telegram_api_id()?,
+        &util::telegram_api_hash()?,
+    )
+    .await
+    .map_err(telegram_error)?;
+    apply_step(service, step).await
+}
+
+async fn apply_step(service: &TelegramService, step: LoginStep) -> Result<AuthResponse, String> {
+    match step {
+        LoginStep::Authorized { phone } => {
+            *service.pending_code.lock().await = None;
             *service.password_token.lock().await = None;
+            remember_account_phone(service, phone).await?;
             Ok(authorized_message())
         }
-        Err(SignInError::PasswordRequired(password_token)) => {
+        LoginStep::PasswordRequired(password_token) => {
+            *service.pending_code.lock().await = None;
             *service.password_token.lock().await = Some(password_token);
             Ok(util::status(
                 AuthState::NeedsPassword,
                 "Two-factor authentication is enabled. Enter your Telegram password.",
             ))
         }
-        Err(SignInError::InvalidCode) => {
-            *service.login_token.lock().await = Some(token);
-            Err("That login code is not valid.".to_string())
+        LoginStep::CodeSent(pending) => {
+            let info = pending.info.clone();
+            *service.pending_code.lock().await = Some(pending);
+            *service.password_token.lock().await = None;
+            Ok(util::status(
+                AuthState::CodeSent,
+                login::code_sent_message(&info.delivery),
+            )
+            .with_code(info))
         }
-        Err(SignInError::SignUpRequired) => {
-            *service.login_token.lock().await = Some(token);
+        LoginStep::Qr(qr) => Ok(util::status(
+            AuthState::QrReady,
+            "Scan the QR code with Telegram on your phone.",
+        )
+        .with_qr(qr)),
+        LoginStep::SignUpRequired => {
             Err("Telegram sign-up must be completed in an official client first.".to_string())
         }
-        Err(SignInError::InvalidPassword(_)) => {
-            *service.login_token.lock().await = Some(token);
-            Err("Telegram reported an invalid password for this session.".to_string())
-        }
-        Err(SignInError::Other(error)) => {
-            *service.login_token.lock().await = Some(token);
-            Err(telegram_error(error))
-        }
+        LoginStep::PaymentRequired => Err(
+            "Telegram requires a paid login for this number, which Dacin doesn't support. \
+             Log in with a QR code instead."
+                .to_string(),
+        ),
     }
 }
 
@@ -178,8 +263,9 @@ pub(crate) async fn check_password(
         .check_password(password_token, password.as_bytes())
         .await
     {
-        Ok(_) => {
-            *service.login_token.lock().await = None;
+        Ok(user) => {
+            *service.pending_code.lock().await = None;
+            remember_account_phone(&service, user.phone().map(str::to_owned)).await?;
             Ok(authorized_message())
         }
         Err(SignInError::InvalidPassword(password_token)) => {
@@ -212,15 +298,13 @@ pub(crate) async fn restore_session(
     }
 
     // Cold path: no marker means either first run or signed out.
-    let service = match state.service().await {
-        Ok(service) => service,
-        Err(_) => {
-            return Ok(util::status(
-                AuthState::MissingCredentials,
-                "No saved Telegram session found. Enter your phone number to sign in.",
-            ))
-        }
-    };
+    let service = state.service().await?;
+    if !service.has_phone().await {
+        return Ok(util::status(
+            AuthState::MissingCredentials,
+            "No saved Telegram session found. Enter your phone number to sign in.",
+        ));
+    }
 
     if matches!(check_authorized(&service.client).await?, Some(true)) {
         return Ok(authorized_message());
@@ -231,11 +315,12 @@ pub(crate) async fn restore_session(
             "Enter your Telegram password to finish signing in.",
         ));
     }
-    if service.login_token.lock().await.is_some() {
+    if let Some(pending) = service.pending_code.lock().await.clone() {
         return Ok(util::status(
             AuthState::CodeSent,
-            "Enter the login code Telegram already sent.",
-        ));
+            login::code_sent_message(&pending.info.delivery),
+        )
+        .with_code(pending.info));
     }
 
     Ok(util::status(
@@ -292,9 +377,107 @@ pub(crate) async fn get_profile(
 #[tauri::command]
 pub(crate) async fn sign_out(state: State<'_, TelegramState>) -> Result<AuthResponse, String> {
     let service = state.service().await?;
-    service.client.sign_out().await.map_err(telegram_error)?;
-    *service.login_token.lock().await = None;
-    *service.password_token.lock().await = None;
-    util::clear_session_marker();
-    Ok(util::status(AuthState::Ready, "Signed out."))
+    match service.client.sign_out().await {
+        Ok(_) => {}
+        // Already signed out on Telegram's side (for example ended from another device).
+        Err(error) if login::is_session_ended(&error) => {}
+        Err(error) => return Err(telegram_error(error)),
+    }
+    state.end_session().await?;
+    Ok(util::status(AuthState::MissingCredentials, "Signed out."))
+}
+
+/// Asks Telegram whether this session still exists and, only if Telegram says it doesn't,
+/// clears local account data. Error text alone never ends a session, because it can
+/// contain user-supplied text such as channel names.
+#[tauri::command]
+pub(crate) async fn confirm_session_ended(state: State<'_, TelegramState>) -> Result<bool, String> {
+    let service = state.service().await?;
+    // Holding the lock makes concurrent checks wait for one answer from Telegram.
+    let mut confirmed_at = service.session_confirmed_at.lock().await;
+    if recently_confirmed_active(*confirmed_at, Instant::now(), SESSION_CONFIRMATION_COOLDOWN) {
+        return Ok(false);
+    }
+
+    let authorized = check_authorized(&service.client).await?;
+    if authorized == Some(true) {
+        *confirmed_at = Some(Instant::now());
+    }
+    drop(confirmed_at);
+
+    let ended = session_ended(authorized);
+    if ended {
+        state.end_session().await?;
+    }
+    Ok(ended)
+}
+
+fn recently_confirmed_active(last: Option<Instant>, now: Instant, cooldown: Duration) -> bool {
+    last.is_some_and(|confirmed| now.duration_since(confirmed) < cooldown)
+}
+
+/// `None` means Telegram could not be asked (for example a timeout), which never ends a session.
+fn session_ended(authorized: Option<bool>) -> bool {
+    authorized == Some(false)
+}
+
+/// Saves the phone Telegram reports after login, so a QR login can derive encryption keys.
+async fn remember_account_phone(
+    service: &TelegramService,
+    phone: Option<String>,
+) -> Result<(), String> {
+    match phone {
+        Some(phone) => service.remember_phone(util::telegram_phone(&phone)).await,
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(desktop)]
+    #[test]
+    fn desktop_builds_offer_qr_login() {
+        assert_eq!(login_method(), LoginMethod::Qr);
+    }
+
+    #[test]
+    fn session_ended_errors_keep_the_telegram_error_name() {
+        let message = telegram_error(
+            "request error: rpc error 401: AUTH_KEY_UNREGISTERED caused by messages.getDialogFilters",
+        );
+        assert!(message.contains("AUTH_KEY_UNREGISTERED"));
+        assert!(message.contains("Log in again"));
+    }
+
+    #[test]
+    fn a_recent_active_confirmation_skips_asking_telegram_again() {
+        let now = std::time::Instant::now();
+        let cooldown = std::time::Duration::from_secs(30);
+        assert!(recently_confirmed_active(
+            Some(now - std::time::Duration::from_secs(10)),
+            now,
+            cooldown
+        ));
+        assert!(!recently_confirmed_active(
+            Some(now - std::time::Duration::from_secs(31)),
+            now,
+            cooldown
+        ));
+        assert!(!recently_confirmed_active(None, now, cooldown));
+    }
+
+    #[test]
+    fn only_telegram_saying_unauthorized_ends_the_session() {
+        assert!(session_ended(Some(false)));
+        assert!(!session_ended(Some(true)));
+        assert!(!session_ended(None));
+    }
+
+    #[test]
+    fn password_errors_are_not_reported_as_an_ended_session() {
+        let message = telegram_error("rpc error 401: SESSION_PASSWORD_NEEDED");
+        assert!(!message.contains("Log in again"));
+    }
 }

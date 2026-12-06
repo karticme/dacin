@@ -1,11 +1,13 @@
-use grammers_client::client::{LoginToken, PasswordToken};
+use crate::login::{CodeInfo, PendingCode, QrInfo};
+use grammers_client::client::PasswordToken;
 use grammers_client::Client;
-use grammers_mtsender::SenderPool;
+use grammers_mtsender::{SenderPool, SenderPoolFatHandle};
 use grammers_session::storages::SqliteSession;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use std::time::Instant;
+use tokio::sync::{watch, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredCredentials {
@@ -18,6 +20,7 @@ pub(crate) enum AuthState {
     MissingCredentials,
     Ready,
     CodeSent,
+    QrReady,
     NeedsPassword,
     Authorized,
 }
@@ -26,6 +29,22 @@ pub(crate) enum AuthState {
 pub(crate) struct AuthResponse {
     pub state: AuthState,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qr: Option<QrInfo>,
+}
+
+impl AuthResponse {
+    pub fn with_code(mut self, code: CodeInfo) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    pub fn with_qr(mut self, qr: QrInfo) -> Self {
+        self.qr = Some(qr);
+        self
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -83,9 +102,16 @@ pub(crate) struct InnerMeta {
 
 pub(crate) struct TelegramService {
     pub client: Client,
-    pub credentials: StoredCredentials,
-    pub login_token: Mutex<Option<LoginToken>>,
+    pub session: Arc<SqliteSession>,
+    pub pool: SenderPoolFatHandle,
+    /// Account phone, unknown until set on the login form or reported by Telegram after login.
+    phone: Mutex<Option<String>>,
+    pub pending_code: Mutex<Option<PendingCode>>,
     pub password_token: Mutex<Option<PasswordToken>>,
+    /// Counts Telegram's `updateLoginToken` updates (a QR login token was accepted).
+    pub login_token_updates: watch::Sender<u64>,
+    /// When Telegram last confirmed this session is still authorized.
+    pub session_confirmed_at: Mutex<Option<Instant>>,
     /// Per-channel metadata keys derived from Argon2(phone, salt).
     /// Populated by `setup_storage` for encrypted channels.
     pub channel_keys: Mutex<HashMap<i64, [u8; 32]>>,
@@ -102,13 +128,14 @@ impl TelegramState {
         }
     }
 
-    pub async fn set_service(
-        &self,
-        credentials: StoredCredentials,
-    ) -> Result<Arc<TelegramService>, String> {
+    /// Starts a fresh Telegram client for `phone`, stopping the one it replaces.
+    pub async fn set_service(&self, phone: String) -> Result<Arc<TelegramService>, String> {
         let mut guard = self.service.lock().await;
-        let service = Arc::new(TelegramService::new(credentials).await?);
-        *guard = Some(service.clone());
+        let service = Arc::new(TelegramService::new(None).await?);
+        service.remember_phone(phone).await?;
+        if let Some(previous) = guard.replace(service.clone()) {
+            previous.pool.quit();
+        }
         Ok(service)
     }
 
@@ -118,22 +145,33 @@ impl TelegramState {
             return Ok(service.clone());
         }
 
-        let credentials = crate::util::load_credentials()
+        let phone = crate::util::load_credentials()
             .await?
-            .ok_or_else(|| "Telegram credentials are not set yet".to_string())?;
-
-        let service = Arc::new(TelegramService::new(credentials).await?);
+            .map(|credentials| credentials.phone);
+        let service = Arc::new(TelegramService::new(phone).await?);
         *guard = Some(service.clone());
         Ok(service)
+    }
+
+    /// Stops the Telegram client and deletes all local data for the signed-in account.
+    pub async fn end_session(&self) -> Result<(), String> {
+        let mut guard = self.service.lock().await;
+        if let Some(service) = guard.take() {
+            service.pool.quit();
+        }
+        // Keep holding the lock until the files are gone, so no request can open the old
+        // session database in between.
+        crate::util::remove_account_files(&crate::util::app_data_dir()?)
     }
 }
 
 impl TelegramService {
-    async fn new(credentials: StoredCredentials) -> Result<Self, String> {
+    async fn new(phone: Option<String>) -> Result<Self, String> {
         let session_path = crate::util::session_path()?;
         if let Some(parent) = session_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("Failed to create session directory: {error}"))?;
+            crate::util::remove_retired_session_files(parent)?;
         }
 
         let session = Arc::new(
@@ -142,16 +180,51 @@ impl TelegramService {
                 .map_err(|error| format!("Failed to open session database: {error}"))?,
         );
         let api_id = crate::util::telegram_api_id()?;
-        let pool = SenderPool::new(session, api_id);
-        let client = Client::new(pool.handle.clone());
-        tauri::async_runtime::spawn(pool.runner.run());
+        let SenderPool {
+            runner,
+            handle,
+            updates,
+        } = SenderPool::new(session.clone(), api_id);
+        let client = Client::new(handle.clone());
+        let (login_token_updates, _) = watch::channel(0);
+        tauri::async_runtime::spawn(runner.run());
+        tauri::async_runtime::spawn(crate::login::watch_login_token_updates(
+            updates,
+            login_token_updates.clone(),
+        ));
 
         Ok(Self {
             client,
-            credentials,
-            login_token: Mutex::new(None),
+            session,
+            pool: handle,
+            phone: Mutex::new(phone),
+            pending_code: Mutex::new(None),
             password_token: Mutex::new(None),
+            login_token_updates,
+            session_confirmed_at: Mutex::new(None),
             channel_keys: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub async fn phone(&self) -> Result<String, String> {
+        self.phone
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| "Your phone number isn't known yet. Log in again.".to_string())
+    }
+
+    pub async fn has_phone(&self) -> bool {
+        self.phone.lock().await.is_some()
+    }
+
+    /// Saves the account phone to disk and keeps it for this session.
+    pub async fn remember_phone(&self, phone: String) -> Result<(), String> {
+        crate::util::save_credentials(&StoredCredentials {
+            phone: phone.clone(),
+        })
+        .await?;
+        *self.phone.lock().await = Some(phone);
+        Ok(())
     }
 }

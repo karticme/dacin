@@ -62,18 +62,15 @@ pub(crate) async fn discover_channels(
 
         // Extract name and fresh access hash from the chat
         let mut fresh_access_hash = access_hash;
-        let name = full
-            .chats
-            .into_iter()
-            .find_map(|chat| match chat {
-                tl::enums::Chat::Channel(c) if c.id == channel_id => {
-                    if let Some(h) = c.access_hash {
-                        fresh_access_hash = h;
-                    }
-                    c.title.strip_suffix(CHANNEL_SUFFIX).map(str::to_string)
+        let name = full.chats.into_iter().find_map(|chat| match chat {
+            tl::enums::Chat::Channel(c) if c.id == channel_id => {
+                if let Some(h) = c.access_hash {
+                    fresh_access_hash = h;
                 }
-                _ => None,
-            });
+                c.title.strip_suffix(CHANNEL_SUFFIX).map(str::to_string)
+            }
+            _ => None,
+        });
 
         let Some(name) = name else {
             eprintln!("[registry] Skipping channel {channel_id}: title has no @dacin suffix");
@@ -95,7 +92,7 @@ pub(crate) async fn discover_channels(
         }
     }
 
-    channels.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    channels.sort_by_key(|channel| channel.name.to_lowercase());
     Ok(channels)
 }
 

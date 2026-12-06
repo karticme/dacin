@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tauri::Manager;
 
@@ -19,6 +19,15 @@ pub(crate) fn init_app_data_dir(app: &tauri::App) {
 pub(crate) const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 pub(crate) const VERIFICATION_PLAINTEXT: &str = "DACIN_VERIFIED_STORAGE";
 
+pub(crate) const CREDENTIALS_FILE: &str = "telegram-credentials.json";
+pub(crate) const SESSION_FILE: &str = "telegram-session.sqlite";
+pub(crate) const SESSION_MARKER_FILE: &str = ".session_active";
+pub(crate) const CHANNEL_CACHE_FILE: &str = "dacin_channels.json";
+/// Marks a session database that a logout could not delete yet; it is deleted on the next start.
+pub(crate) const SESSION_RETIRED_FILE: &str = ".session_retired";
+/// Temporary files SQLite may keep next to the session database.
+const SQLITE_SIDE_FILE_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
+
 pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
     APP_DATA_DIR
         .get()
@@ -27,18 +36,18 @@ pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
 }
 
 fn credentials_path() -> Result<PathBuf, String> {
-    Ok(app_data_dir()?.join("telegram-credentials.json"))
+    Ok(app_data_dir()?.join(CREDENTIALS_FILE))
 }
 
 pub(crate) fn session_path() -> Result<PathBuf, String> {
-    Ok(app_data_dir()?.join("telegram-session.sqlite"))
+    Ok(app_data_dir()?.join(SESSION_FILE))
 }
 
 /// A zero-byte marker file written after a successful login.
 /// Checking its existence is instant (no network) and replaces the
 /// live `GetState` Telegram RPC call on cold start.
 pub(crate) fn session_marker_path() -> Result<PathBuf, String> {
-    Ok(app_data_dir()?.join(".session_active"))
+    Ok(app_data_dir()?.join(SESSION_MARKER_FILE))
 }
 
 pub(crate) fn write_session_marker() {
@@ -47,9 +56,95 @@ pub(crate) fn write_session_marker() {
     }
 }
 
-pub(crate) fn clear_session_marker() {
-    if let Ok(path) = session_marker_path() {
-        let _ = std::fs::remove_file(path);
+fn session_file_names() -> impl Iterator<Item = String> {
+    std::iter::once(SESSION_FILE.to_string()).chain(
+        SQLITE_SIDE_FILE_SUFFIXES
+            .iter()
+            .map(|suffix| format!("{SESSION_FILE}{suffix}")),
+    )
+}
+
+/// Removes the named files from `dir`, returning a description of each one that failed.
+fn remove_files(dir: &Path, names: impl Iterator<Item = String>) -> Vec<String> {
+    names
+        .filter_map(|name| match std::fs::remove_file(dir.join(&name)) {
+            Ok(()) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => Some(format!("{name}: {error}")),
+        })
+        .collect()
+}
+
+/// Deletes everything Dacin stores locally for the signed-in account: saved phone,
+/// channel cache, logged-in marker, and the Telegram session database. A session database
+/// that can't be deleted yet (for example still locked on Windows) is marked retired and
+/// deleted before the next session opens.
+pub(crate) fn remove_account_files(dir: &Path) -> Result<(), String> {
+    let failures = remove_files(
+        dir,
+        [CREDENTIALS_FILE, CHANNEL_CACHE_FILE, SESSION_MARKER_FILE]
+            .into_iter()
+            .map(str::to_string),
+    );
+    if !remove_files(dir, session_file_names()).is_empty() {
+        std::fs::write(dir.join(SESSION_RETIRED_FILE), b"")
+            .map_err(|error| format!("Could not mark the old session for removal: {error}"))?;
+    }
+
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not remove local account data ({})",
+            failures.join(", ")
+        ))
+    }
+}
+
+/// Deletes a session database an earlier logout could not delete, before a new session opens it.
+pub(crate) fn remove_retired_session_files(dir: &Path) -> Result<(), String> {
+    let marker = dir.join(SESSION_RETIRED_FILE);
+    if !marker.exists() {
+        return Ok(());
+    }
+    let failures = remove_files(dir, session_file_names());
+    if !failures.is_empty() {
+        return Err(format!(
+            "Could not remove the previous session ({})",
+            failures.join(", ")
+        ));
+    }
+    std::fs::remove_file(marker)
+        .map_err(|error| format!("Could not clear the old session marker: {error}"))
+}
+
+/// Only web pages may be opened in the browser; other schemes (`file:`, custom app links)
+/// could open local files or launch apps.
+pub(crate) fn is_allowed_external_url(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        !host.is_empty() && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    })
+}
+
+/// RFC 3339 timestamp with an explicit `+00:00` offset, the format stored in file metadata.
+pub(crate) fn rfc3339(timestamp: jiff::Timestamp) -> String {
+    timestamp
+        .display_with_offset(jiff::tz::Offset::UTC)
+        .to_string()
+}
+
+pub(crate) fn now_rfc3339() -> String {
+    rfc3339(jiff::Timestamp::now())
+}
+
+/// Telegram reports the account phone without `+`; the login form saves it with `+`.
+/// Account encryption keys are derived from this exact string, so both must match.
+pub(crate) fn telegram_phone(phone: &str) -> String {
+    if phone.starts_with('+') {
+        phone.to_string()
+    } else {
+        format!("+{phone}")
     }
 }
 
@@ -98,5 +193,124 @@ pub(crate) fn status(
     crate::types::AuthResponse {
         state,
         message: message.into(),
+        code: None,
+        qr: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dacin-test-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn telegram_phone_adds_the_plus_prefix() {
+        assert_eq!(telegram_phone("911234567890"), "+911234567890");
+    }
+
+    #[test]
+    fn telegram_phone_keeps_an_existing_plus_prefix() {
+        assert_eq!(telegram_phone("+911234567890"), "+911234567890");
+    }
+
+    #[test]
+    fn removes_every_local_account_file_and_nothing_else() {
+        let dir = test_dir("account-files");
+        for name in [
+            CREDENTIALS_FILE,
+            CHANNEL_CACHE_FILE,
+            SESSION_MARKER_FILE,
+            SESSION_FILE,
+            "telegram-session.sqlite-journal",
+            "telegram-session.sqlite-wal",
+            "telegram-session.sqlite-shm",
+            "unrelated.txt",
+        ] {
+            std::fs::write(dir.join(name), b"data").unwrap();
+        }
+
+        remove_account_files(&dir).unwrap();
+
+        let remaining: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(remaining, vec!["unrelated.txt".to_string()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_database_that_cannot_be_removed_is_retired_for_the_next_start() {
+        let dir = test_dir("locked-session");
+        std::fs::create_dir(dir.join(SESSION_FILE)).unwrap();
+        std::fs::write(dir.join(CREDENTIALS_FILE), b"data").unwrap();
+
+        remove_account_files(&dir).unwrap();
+
+        assert!(!dir.join(CREDENTIALS_FILE).exists());
+        assert!(dir.join(SESSION_RETIRED_FILE).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retired_session_files_are_removed_before_the_next_session() {
+        let dir = test_dir("retired-session");
+        for name in [
+            SESSION_FILE,
+            "telegram-session.sqlite-wal",
+            SESSION_RETIRED_FILE,
+        ] {
+            std::fs::write(dir.join(name), b"data").unwrap();
+        }
+
+        remove_retired_session_files(&dir).unwrap();
+
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn without_a_retired_marker_the_session_database_is_kept() {
+        let dir = test_dir("active-session");
+        std::fs::write(dir.join(SESSION_FILE), b"data").unwrap();
+
+        remove_retired_session_files(&dir).unwrap();
+
+        assert!(dir.join(SESSION_FILE).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_https_links_can_be_opened() {
+        assert!(is_allowed_external_url("https://github.com/karticme/dacin"));
+        for url in [
+            "http://example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "tg://login?token=abc",
+            "https://",
+            " https://example.com",
+            "https://exa mple.com",
+        ] {
+            assert!(!is_allowed_external_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn timestamps_use_an_explicit_utc_offset() {
+        let timestamp = jiff::Timestamp::from_second(1).unwrap();
+        assert_eq!(rfc3339(timestamp), "1970-01-01T00:00:01+00:00");
+    }
+
+    #[test]
+    fn removing_account_files_that_do_not_exist_succeeds() {
+        let dir = test_dir("no-account-files");
+        assert!(remove_account_files(&dir).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

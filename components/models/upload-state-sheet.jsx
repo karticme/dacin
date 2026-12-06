@@ -49,7 +49,7 @@ function FileProgress({ value }) {
   return (
     <div className="w-full flex items-center gap-3">
       <img
-        src="/item-thumbnails/clean_file.png"
+        src="/item-thumbnails/clean_file.webp"
         alt="File Icon"
         className="size-12"
       />
@@ -77,7 +77,8 @@ function FileUploaded() {
   return (
     <div className="w-full flex items-center gap-3">
       <img
-        src="/item-thumbnails/clean_file.png"
+        src="/item-thumbnails/clean_file.webp
+        "
         alt="File Icon"
         className="size-12"
       />

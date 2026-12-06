@@ -1,6 +1,5 @@
 use crate::files::storage::{encrypt_meta, meta_to_item, parse_message_text, resolve_channel_peer};
 use crate::types::{FileItem, InnerMeta, TelegramState};
-use chrono::Utc;
 use grammers_client::message::{InputMessage, Message};
 use tauri::State;
 use uuid::Uuid;
@@ -22,7 +21,7 @@ pub(crate) async fn create_folder(
     let service = state.service().await?;
     let peer = resolve_channel_peer(&service.client, channel_id, access_hash).await?;
 
-    let now = Utc::now().to_rfc3339();
+    let now = crate::util::now_rfc3339();
     let meta = InnerMeta {
         id: Uuid::new_v4().to_string(),
         n: name,
@@ -98,7 +97,7 @@ pub(crate) async fn rename_item(
         .ok_or_else(|| "Failed to parse item metadata from message".to_string())?;
 
     meta.n = new_name;
-    meta.u = Utc::now().to_rfc3339();
+    meta.u = crate::util::now_rfc3339();
 
     let new_text = if encrypted {
         let k = key.unwrap();

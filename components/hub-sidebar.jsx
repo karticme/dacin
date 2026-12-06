@@ -51,6 +51,7 @@ import {
 import { clearProfileCache, getProfile } from "@/lib/profile";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import SearchUploadTray from "@/components/search-upload-tray";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
@@ -75,6 +76,7 @@ export default function HubSidebar({
   onSearchQueryChange,
   ...props
 }) {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -226,9 +228,17 @@ export default function HubSidebar({
   }
 
   async function handleLogout() {
-    await signOut();
-    await clearProfileCache();
-    window.location.reload();
+    try {
+      await signOut();
+      await clearProfileCache();
+      router.replace("/");
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Could not log out",
+        description: String(error?.message || error),
+      });
+    }
   }
 
   const isTrayDisabled = loading || channelLoading || !activeChannel;
@@ -293,7 +303,7 @@ export default function HubSidebar({
                       <Hugeicons icon={HardDriveIcon} /> {channel.name}
                       {channel.encrypted && (
                         <SidebarMenuBadge className="opacity-60 group-hover/menu-item:hidden group-has-data-popup-open/menu-item:hidden">
-                          <Hugeicons icon={SquareLockPasswordIcon} />
+                          <Hugeicons icon={SquareLockPasswordIcon} className="size-4" />
                         </SidebarMenuBadge>
                       )}
                     </SidebarMenuButton>
