@@ -3,12 +3,10 @@ import Truncated from "@/components/utils/truncated";
 import ItemThumbnail from "@/components/view/item-thumbnail";
 import ViewContextMenu from "@/components/view/view-context-menu";
 import { formatFileSize } from "@/lib/formats";
-import { isFolderItem } from "@/lib/item-utils";
 
 // Memoized: changing the selection must not redraw every item of a big folder.
 const GridItem = memo(function GridItem({ item, accessHash, ...menu }) {
-  const isFolder = isFolderItem(item);
-  const formattedSize = isFolder ? "" : formatFileSize(item.size);
+  const formattedSize = formatFileSize(item.size);
 
   return (
     <ViewContextMenu item={item} {...menu}>

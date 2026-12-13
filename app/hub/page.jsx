@@ -56,6 +56,7 @@ import {
   getFolderItems,
   searchItems,
   sortItems,
+  withFolderDetails,
 } from "@/lib/item-utils";
 import { getNextIndex } from "@/lib/shortcuts";
 import { loadThumbnail } from "@/lib/thumbnails";
@@ -261,17 +262,27 @@ export default function Layout() {
   const searchText = (searchQuery && deferredQuery).trim();
   const isSearching = searchText !== "";
 
+  // Only when the channel's items change, not for every folder opened or letter typed.
+  const detailedItems = useMemo(() => withFolderDetails(items), [items]);
+
   // The current folder's items or the search results, in the chosen order
   const displayedItems = useMemo(() => {
     const shown = isSearching
       ? searchItems(
-          items,
+          detailedItems,
           activeScope === "channel" ? "" : currentFolderId,
           searchText,
         )
-      : getFolderItems(items, currentFolderId);
+      : getFolderItems(detailedItems, currentFolderId);
     return sortItems(shown, sortOrder);
-  }, [items, currentFolderId, searchText, isSearching, activeScope, sortOrder]);
+  }, [
+    detailedItems,
+    currentFolderId,
+    searchText,
+    isSearching,
+    activeScope,
+    sortOrder,
+  ]);
 
   const isEmpty = displayedItems.length === 0;
   const selectedIndex = displayedItems.findIndex((i) => i.id === selectedId);

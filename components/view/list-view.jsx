@@ -3,12 +3,11 @@ import Truncated from "@/components/utils/truncated";
 import ItemThumbnail from "@/components/view/item-thumbnail";
 import ViewContextMenu from "@/components/view/view-context-menu";
 import { formatFileSize, formatDate } from "@/lib/formats";
-import { isFolderItem, getItemTypeDisplay } from "@/lib/item-utils";
+import { getItemTypeDisplay } from "@/lib/item-utils";
 
 // Memoized: changing the selection must not redraw every item of a big folder.
 const ListItem = memo(function ListItem({ item, accessHash, ...menu }) {
-  const isFolder = isFolderItem(item);
-  const formattedSize = isFolder ? "-" : formatFileSize(item.size);
+  const formattedSize = formatFileSize(item.size) || "-";
   const itemTypeDisplay = getItemTypeDisplay(item);
   const formattedDate = formatDate(item.createdAt || item.created_at);
 
