@@ -42,6 +42,11 @@ export default function ShortcutsModal({ open, onOpenChange }) {
             },
             {
               type: "action",
+              key: [`${MOD}↑`],
+              label: "Go to parent folder",
+            },
+            {
+              type: "action",
               key: ["Esc"],
               label: "Deselect",
             },

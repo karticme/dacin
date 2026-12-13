@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import HubSidebar from "@/components/hub-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
@@ -24,6 +24,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Loader } from "@/components/ui/loader";
 import AddFolderModal from "@/components/models/add-folder";
+import RenameModal from "@/components/models/rename-item";
+import DeleteModal from "@/components/models/delete-item";
+import { isTransferActive } from "@/components/models/transfers-sheet";
 import { toastManager } from "@/components/ui/toast";
 import {
   restoreSession,
@@ -32,6 +35,10 @@ import {
   getCachedFiles,
   listFiles,
   createFolder,
+  uploadFiles,
+  downloadFile,
+  openFile,
+  cancelTransfer,
   renameItem,
   deleteItem,
 } from "@/lib/telegram";
@@ -39,7 +46,11 @@ import {
   isFolderItem,
   buildFolderBreadcrumbs,
   getFolderItems,
+  sortItems,
 } from "@/lib/item-utils";
+import { getNextIndex } from "@/lib/shortcuts";
+import { loadThumbnail } from "@/lib/thumbnails";
+import { useShortcuts } from "@/hooks/use-shortcuts";
 
 export default function Layout() {
   const router = useRouter();
@@ -47,11 +58,23 @@ export default function Layout() {
   const [activeChannel, setActiveChannel] = useState(null);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [currentFolderId, setCurrentFolderId] = useState("");
+  const [visitedFolderId, setVisitedFolderId] = useState("");
   const [history, setHistory] = useState([""]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortOrder, setSortOrder] = useState("created");
+  const [transfers, setTransfers] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
+  // Closing keeps the item, so the dialog doesn't change its text while it fades out.
+  const [dialog, setDialog] = useState({ kind: null, item: null });
+  const itemsArea = useRef(null);
+  const openChannelId = useRef(null);
+  const [reconnects, setReconnects] = useState(0);
   const [authorized, setAuthorized] = useState(false);
+  // Read once here: React Compiler may evaluate what handlers read while there is no channel yet.
+  const channelId = activeChannel?.channel_id;
+  const accessHash = activeChannel?.access_hash;
+  const encrypted = activeChannel?.encrypted;
 
   // Auth guard: verify session marker on mount
   useEffect(() => {
@@ -77,9 +100,10 @@ export default function Layout() {
 
   // Reset channel-scoped state in the same event that switches the channel
   function handleChannelChange(channel) {
+    openChannelId.current = channel?.channel_id ?? null;
     setActiveChannel(channel);
     setLoading(Boolean(channel));
-    setCurrentFolderId("");
+    setVisitedFolderId("");
     setHistory([""]);
     setHistoryIndex(0);
     setSearchQuery("");
@@ -88,7 +112,14 @@ export default function Layout() {
     }
   }
 
+  useEffect(() => {
+    const handleOnline = () => setReconnects((count) => count + 1);
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, []);
+
   // Show the channel's saved items at once, then refresh them from Telegram in the background.
+  // Runs again when the internet connection is back.
   useEffect(() => {
     if (!activeChannel) return;
 
@@ -137,9 +168,10 @@ export default function Layout() {
           description: String(error?.message || error),
         });
         if (!cached) setItems([]);
-      } finally {
-        if (active) setLoading(false);
       }
+      // Not in a `finally`: React Compiler skips components with one, and then every selection
+      // change redraws every item.
+      if (active) setLoading(false);
     }
 
     loadChannelData();
@@ -147,12 +179,17 @@ export default function Layout() {
     return () => {
       active = false;
     };
-  }, [activeChannel]);
+  }, [activeChannel, reconnects]);
+
+  // A folder deleted here or on another device can still be in the history; show the top level.
+  const currentFolderId = items.some((i) => i.id === visitedFolderId)
+    ? visitedFolderId
+    : "";
 
   // Navigation handlers
   const navigateToFolder = useCallback(
     (folderId) => {
-      setCurrentFolderId(folderId);
+      setVisitedFolderId(folderId);
       setHistory((prev) => {
         const newHistory = prev.slice(0, historyIndex + 1);
         return [...newHistory, folderId];
@@ -166,7 +203,7 @@ export default function Layout() {
     if (historyIndex > 0) {
       const newIndex = historyIndex - 1;
       setHistoryIndex(newIndex);
-      setCurrentFolderId(history[newIndex]);
+      setVisitedFolderId(history[newIndex]);
     }
   }, [history, historyIndex]);
 
@@ -174,7 +211,7 @@ export default function Layout() {
     if (historyIndex < history.length - 1) {
       const newIndex = historyIndex + 1;
       setHistoryIndex(newIndex);
-      setCurrentFolderId(history[newIndex]);
+      setVisitedFolderId(history[newIndex]);
     }
   }, [history, historyIndex]);
 
@@ -199,25 +236,96 @@ export default function Layout() {
     return cur?.name || "Folder";
   }, [currentFolderId, activeChannel, items]);
 
-  // Filter items for the current folder and search
+  // Filter items for the current folder and search, in the chosen order
   const displayedItems = useMemo(() => {
-    return getFolderItems(items, currentFolderId, searchQuery);
-  }, [items, currentFolderId, searchQuery]);
+    return sortItems(
+      getFolderItems(items, currentFolderId, searchQuery),
+      sortOrder,
+    );
+  }, [items, currentFolderId, searchQuery, sortOrder]);
 
   const isEmpty = displayedItems.length === 0;
+  const selectedIndex = displayedItems.findIndex((i) => i.id === selectedId);
+  const selectedItem = displayedItems[selectedIndex];
+
+  // The user may have switched channels while the item was being created.
+  const addItem = (item) => {
+    if (item.channelId !== openChannelId.current) return;
+    setItems((prev) => [item, ...prev.filter((i) => i.id !== item.id)]);
+  };
+
+  // Shows an upload or download in the transfers panel and keeps it up to date.
+  const trackTransfer = (kind, itemId) => (event) => {
+    const transfer = { ...event, kind, itemId };
+    setTransfers((prev) => {
+      // A new transfer clears the finished ones.
+      if (transfer.status === "queued")
+        return [...prev.filter(isTransferActive), transfer];
+      return prev.map((t) => (t.id === transfer.id ? transfer : t));
+    });
+    if (transfer.status === "done" && transfer.item) {
+      addItem(transfer.item);
+      // Right away, while the uploaded file is still on this device.
+      loadThumbnail(transfer.item, accessHash).catch((error) =>
+        console.warn("[thumbnail] failed after an upload:", error),
+      );
+    }
+    if (transfer.status === "failed") {
+      toastManager.add({
+        type: "error",
+        title: `Couldn't ${kind} "${transfer.name}"`,
+        description: transfer.error,
+      });
+    }
+  };
+
+  const showError = (title) => (error) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: String(error?.message || error),
+    });
+
+  const handleUpload = () => {
+    uploadFiles(
+      channelId,
+      accessHash,
+      currentFolderId,
+      encrypted,
+      trackTransfer("upload"),
+    ).catch(showError("Couldn't upload files"));
+  };
+
+  const handleDownload = (item) => {
+    downloadFile(
+      channelId,
+      accessHash,
+      item.messageId,
+      trackTransfer("download", item.id),
+    ).catch(showError(`Couldn't download "${item.name}"`));
+  };
+
+  const handleCancelTransfer = (id) => {
+    setTransfers((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, status: "cancelled" } : t)),
+    );
+    cancelTransfer(id).catch((error) =>
+      console.error("[transfer] cancel_transfer failed:", error),
+    );
+  };
 
   // Folder CRUD handlers
   const handleCreateFolder = async (folderName) => {
     if (!activeChannel) return;
 
     const promise = createFolder(
-      activeChannel.channel_id,
-      activeChannel.access_hash,
+      channelId,
+      accessHash,
       folderName,
       currentFolderId,
-      activeChannel.encrypted,
+      encrypted,
     ).then((created) => {
-      setItems((prev) => [created, ...prev]);
+      addItem(created);
       return created;
     });
 
@@ -245,18 +353,14 @@ export default function Layout() {
 
     const messageId = item.messageId || item.message_id;
     const promise = renameItem(
-      activeChannel.channel_id,
-      activeChannel.access_hash,
+      channelId,
+      accessHash,
       messageId,
       newName,
-      activeChannel.encrypted,
+      encrypted,
     ).then((renamed) => {
       setItems((prev) =>
-        prev.map((i) =>
-          (i.messageId || i.message_id) === messageId
-            ? { ...i, ...renamed }
-            : i,
-        ),
+        prev.map((i) => (i.id === renamed.id ? { ...i, ...renamed } : i)),
       );
       return renamed;
     });
@@ -285,13 +389,13 @@ export default function Layout() {
 
     const messageId = item.messageId || item.message_id;
     const promise = deleteItem(
-      activeChannel.channel_id,
-      activeChannel.access_hash,
+      channelId,
+      accessHash,
       messageId,
-    ).then(() => {
-      setItems((prev) =>
-        prev.filter((i) => (i.messageId || i.message_id) !== messageId),
-      );
+      encrypted,
+    ).then((deletedIds) => {
+      const deleted = new Set([item.id, ...deletedIds]);
+      setItems((prev) => prev.filter((i) => !deleted.has(i.id)));
     });
 
     const isFolder = isFolderItem(item);
@@ -319,7 +423,75 @@ export default function Layout() {
   const handleOpenItem = (item) => {
     if (isFolderItem(item)) {
       navigateToFolder(item.id);
+      return;
     }
+    // A second double-click while the file is on its way would open it twice.
+    if (transfers.some((t) => t.itemId === item.id && isTransferActive(t)))
+      return;
+    openFile(
+      channelId,
+      accessHash,
+      item.messageId,
+      trackTransfer("open", item.id),
+    ).catch(showError(`Couldn't open "${item.name}"`));
+  };
+
+  const closeDialog = () => setDialog({ ...dialog, kind: null });
+
+  const handleArrowKey = (event) => {
+    const options = itemsArea.current?.querySelectorAll('[role="option"]');
+    if (!options?.length) return false;
+    const { gridTemplateColumns } = getComputedStyle(options[0].parentElement);
+    const index = getNextIndex(
+      selectedIndex,
+      event.key,
+      options.length,
+      gridTemplateColumns.split(" ").length,
+    );
+    if (index === selectedIndex) return false;
+    // Focusing an item selects it.
+    options[index].focus({ preventScroll: true });
+    options[index].scrollIntoView({ block: "nearest" });
+  };
+
+  useShortcuts({
+    move: handleArrowKey,
+    open: () => {
+      if (!selectedItem) return false;
+      handleOpenItem(selectedItem);
+    },
+    parent: () => {
+      if (!currentFolderId) return false;
+      navigateToFolder(breadcrumbs.at(-2).id);
+      setSelectedId(currentFolderId);
+    },
+    deselect: () => {
+      if (!selectedItem) return false;
+      setSelectedId(null);
+      document.activeElement.blur();
+    },
+    rename: () => {
+      if (selectedItem) setDialog({ kind: "rename", item: selectedItem });
+    },
+    download: () => {
+      if (selectedItem && !isFolderItem(selectedItem))
+        handleDownload(selectedItem);
+    },
+    delete: () => {
+      if (selectedItem) setDialog({ kind: "delete", item: selectedItem });
+    },
+  });
+
+  const dialogType = isFolderItem(dialog.item) ? "Folder" : "File";
+  const viewProps = {
+    data: displayedItems,
+    accessHash,
+    selectedId: selectedItem?.id,
+    onSelect: setSelectedId,
+    onOpen: handleOpenItem,
+    onRename: (item) => setDialog({ kind: "rename", item }),
+    onDelete: (item) => setDialog({ kind: "delete", item }),
+    onDownload: handleDownload,
   };
 
   // Nothing that talks to Telegram renders until the session is confirmed.
@@ -341,6 +513,10 @@ export default function Layout() {
         channelLoading={loading}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
+        onUpload={handleUpload}
+        transfers={transfers}
+        onCancelTransfer={handleCancelTransfer}
+        onClearTransfers={() => setTransfers([])}
       />
       <Tabs className="flex-1" value={view} onValueChange={setView}>
         <SidebarInset>
@@ -351,6 +527,8 @@ export default function Layout() {
             canGoForward={historyIndex < history.length - 1}
             onGoBack={handleGoBack}
             onGoForward={handleGoForward}
+            sortOrder={sortOrder}
+            onSortChange={setSortOrder}
           />
           {loading ? (
             <div className="h-[calc(100vh-80px)] flex items-center justify-center gap-3 text-foreground">
@@ -385,7 +563,7 @@ export default function Layout() {
               </EmptyHeader>
               <EmptyContent>
                 <div className="flex gap-3">
-                  <Button>
+                  <Button onClick={handleUpload}>
                     <Hugeicons icon={Upload01Icon} />
                     Upload File
                   </Button>
@@ -399,22 +577,15 @@ export default function Layout() {
               </EmptyContent>
             </Empty>
           ) : (
-            <main className="h-[calc(100vh-80px)] overflow-auto">
+            <main
+              ref={itemsArea}
+              className="h-[calc(100vh-80px)] overflow-auto"
+            >
               <TabsPanel value="grid" className="overflow-y-auto">
-                <GridView
-                  data={displayedItems}
-                  onOpen={handleOpenItem}
-                  onRename={handleRenameItem}
-                  onDelete={handleDeleteItem}
-                />
+                <GridView {...viewProps} />
               </TabsPanel>
               <TabsPanel value="list">
-                <ListView
-                  data={displayedItems}
-                  onOpen={handleOpenItem}
-                  onRename={handleRenameItem}
-                  onDelete={handleDeleteItem}
-                />
+                <ListView {...viewProps} />
               </TabsPanel>
             </main>
           )}
@@ -424,6 +595,21 @@ export default function Layout() {
           />
         </SidebarInset>
       </Tabs>
+      <RenameModal
+        type={dialogType}
+        open={dialog.kind === "rename"}
+        onOpenChange={closeDialog}
+        name={dialog.item?.name}
+        onRename={(newName) => handleRenameItem(dialog.item, newName)}
+      />
+      <DeleteModal
+        type={dialogType}
+        open={dialog.kind === "delete"}
+        onOpenChange={closeDialog}
+        name={dialog.item?.name}
+        hasContents={dialogType === "Folder" && !dialog.item.isEmpty}
+        onDelete={() => handleDeleteItem(dialog.item)}
+      />
     </SidebarProvider>
   );
 }

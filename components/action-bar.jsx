@@ -8,7 +8,6 @@ import {
   LeftToRightListDashIcon,
   Hugeicons,
 } from "@/components/utils/hugeicons";
-import React from "react";
 import { Button } from "@/components/ui/button";
 
 import { TabsList, TabsTab } from "@/components/ui/tabs";
@@ -42,13 +41,9 @@ export default function ActionBar({
   canGoForward = false,
   onGoBack,
   onGoForward,
-  sortOrder: controlledSortOrder,
+  sortOrder,
   onSortChange,
 }) {
-  const [internalSortOrder, setInternalSortOrder] = React.useState("created");
-  const sortOrder = controlledSortOrder ?? internalSortOrder;
-  const setSortOrder = onSortChange ?? setInternalSortOrder;
-
   return (
     <header
       className="w-full h-10 bg-sidebar flex items-center justify-between border-b px-2 tauri-drag-region select-none"
@@ -85,7 +80,7 @@ export default function ActionBar({
           <Select
             items={SORT_OPTIONS}
             value={sortOrder}
-            onValueChange={setSortOrder}
+            onValueChange={onSortChange}
           >
             <Tooltip>
               <TooltipTrigger
@@ -100,7 +95,7 @@ export default function ActionBar({
                 <Hugeicons icon={FilterMailSquareIcon} />
                 <SelectValue />
               </TooltipTrigger>
-              <TooltipPopup>Sort A -&gt; Z</TooltipPopup>
+              <TooltipPopup>Sort items</TooltipPopup>
             </Tooltip>
             <SelectPopup>
               <SelectGroup>

@@ -330,16 +330,6 @@ pub(crate) async fn restore_session(
 }
 
 #[tauri::command]
-pub(crate) async fn is_authorized(state: State<'_, TelegramState>) -> Result<bool, String> {
-    let service = match state.service().await {
-        Ok(service) => service,
-        Err(_) => return Ok(false),
-    };
-
-    Ok(check_authorized(&service.client).await?.unwrap_or(false))
-}
-
-#[tauri::command]
 pub(crate) async fn get_profile(
     state: State<'_, TelegramState>,
 ) -> Result<TelegramProfile, String> {

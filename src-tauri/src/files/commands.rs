@@ -1,12 +1,22 @@
 use crate::files::cache::{remove_item, upsert_item};
-use crate::files::storage::{encrypt_meta, meta_to_item, parse_message_text, with_channel_peer};
+use crate::files::download::forget_local_copies;
+use crate::files::storage::{
+    encrypt_meta, list_channel_items, meta_to_item, parse_message_text, setup_channel,
+    with_channel_peer,
+};
 use crate::types::{FileItem, InnerMeta, TelegramService, TelegramState};
 use grammers_client::message::{InputMessage, Message};
+use grammers_client::{tl, Client};
+use grammers_session::types::PeerRef;
+use std::collections::HashSet;
 use tauri::State;
 use uuid::Uuid;
 
+/// Messages deleted per request, the batch size other Telegram clients use.
+const DELETE_BATCH: usize = 100;
+
 /// The channel's metadata key, copied out so the key map isn't locked during network calls.
-async fn channel_key(
+pub(super) async fn channel_key(
     service: &TelegramService,
     channel_id: i64,
     encrypted: bool,
@@ -48,6 +58,36 @@ fn record_change(
     }
 }
 
+/// Sends the message that describes a new item and adds the item to the cache.
+pub(super) async fn save_new_item(
+    service: &TelegramService,
+    channel_id: i64,
+    access_hash: i64,
+    key: Option<&[u8; 32]>,
+    meta: InnerMeta,
+) -> Result<FileItem, String> {
+    let text = metadata_text(key, &meta)?;
+
+    service.item_cache.begin_change(channel_id);
+    let client = &service.client;
+    let message: Message = with_channel_peer(client, channel_id, access_hash, |peer| {
+        let text = text.clone();
+        async move {
+            client
+                .send_message(peer, InputMessage::from(text))
+                .await
+                .map_err(|error| format!("Failed to save the item: {error}"))
+        }
+    })
+    .await?;
+
+    let item = meta_to_item(meta, channel_id, message.id());
+    record_change(service, channel_id, |items| {
+        upsert_item(items, item.clone())
+    });
+    Ok(item)
+}
+
 pub(crate) async fn create_folder_item(
     service: &TelegramService,
     channel_id: i64,
@@ -75,26 +115,24 @@ pub(crate) async fn create_folder_item(
         c: now.clone(),
         u: now,
     };
-    let text = metadata_text(key.as_ref(), &meta)?;
+    save_new_item(service, channel_id, access_hash, key.as_ref(), meta).await
+}
 
-    service.item_cache.begin_change(channel_id);
-    let client = &service.client;
-    let message: Message = with_channel_peer(client, channel_id, access_hash, |peer| {
-        let text = text.clone();
-        async move {
-            client
-                .send_message(peer, InputMessage::from(text))
-                .await
-                .map_err(|error| format!("Failed to send folder metadata message: {error}"))
-        }
-    })
-    .await?;
-
-    let item = meta_to_item(meta, channel_id, message.id());
-    record_change(service, channel_id, |items| {
-        upsert_item(items, item.clone())
-    });
-    Ok(item)
+/// The message with this id, or `None` when it was deleted.
+pub(crate) async fn find_message(
+    client: &Client,
+    peer: PeerRef,
+    message_id: i32,
+) -> Result<Option<Message>, String> {
+    let messages = client
+        .get_messages_by_id(peer, &[message_id])
+        .await
+        .map_err(|error| format!("Failed to get message: {error}"))?;
+    // Telegram answers with an empty message for a deleted one, and grammers passes it on.
+    Ok(messages
+        .into_iter()
+        .flatten()
+        .find(|message| !matches!(message.raw, tl::enums::Message::Empty(_))))
 }
 
 pub(crate) async fn rename_folder_item(
@@ -113,18 +151,11 @@ pub(crate) async fn rename_folder_item(
 
     let client = &service.client;
     let (peer, message) = with_channel_peer(client, channel_id, access_hash, |peer| async move {
-        let message = client
-            .get_messages_by_id(peer, &[message_id])
-            .await
-            .map_err(|error| format!("Failed to get message: {error}"))?
-            .into_iter()
-            .flatten()
-            .next()
-            .ok_or_else(|| format!("Message {message_id} not found"))?;
-        Ok((peer, message))
+        Ok((peer, find_message(client, peer, message_id).await?))
     })
     .await?;
 
+    let message = message.ok_or("This item was deleted on another device.")?;
     let mut meta = parse_message_text(message.text(), key.as_ref())
         .ok_or_else(|| "Failed to parse item metadata from message".to_string())?;
     meta.n = new_name;
@@ -144,43 +175,85 @@ pub(crate) async fn rename_folder_item(
     Ok(item)
 }
 
+/// `root` followed by everything inside it at any depth; each folder comes before its contents.
+fn with_contents(items: &[FileItem], root: FileItem) -> Vec<FileItem> {
+    let mut visited = HashSet::new();
+    let mut folders = vec![root.id.clone()];
+    let mut found = vec![root];
+    while let Some(folder) = folders.pop() {
+        for item in items.iter().filter(|item| item.parent_id == folder) {
+            found.push(item.clone());
+            if !visited.contains(&item.id) {
+                folders.push(item.id.clone());
+            }
+        }
+        visited.insert(folder);
+    }
+    found
+}
+
+/// The messages that make up `items`, last item first. Deleting in this order means a failure
+/// part-way never leaves something behind inside a folder that is already gone.
+fn messages_to_delete(items: &[FileItem]) -> Vec<i32> {
+    items
+        .iter()
+        .rev()
+        .flat_map(|item| {
+            item.document_message_id
+                .into_iter()
+                .chain([item.message_id])
+        })
+        .collect()
+}
+
+/// Deletes a file, or a folder with everything inside it. Returns the ids of the deleted items.
 pub(crate) async fn delete_folder_item(
     service: &TelegramService,
     channel_id: i64,
     access_hash: i64,
     message_id: i32,
-) -> Result<(), String> {
-    let key = service.channel_keys.lock().await.get(&channel_id).copied();
+    encrypted: bool,
+) -> Result<Vec<String>, String> {
+    // Without the key a folder's contents can't be found, and they would stay behind unseen.
+    setup_channel(service, channel_id, access_hash, encrypted).await?;
+    let key = channel_key(service, channel_id, encrypted).await?;
 
     let client = &service.client;
     let (peer, message) = with_channel_peer(client, channel_id, access_hash, |peer| async move {
-        let message = client
-            .get_messages_by_id(peer, &[message_id])
-            .await
-            .map_err(|error| format!("Failed to get message: {error}"))?
-            .into_iter()
-            .flatten()
-            .next();
-        Ok((peer, message))
+        Ok((peer, find_message(client, peer, message_id).await?))
     })
     .await?;
+    let Some(message) = message else {
+        // Already deleted on another device.
+        record_change(service, channel_id, |items| remove_item(items, message_id));
+        return Ok(Vec::new());
+    };
 
-    let mut delete_ids = vec![message_id];
-    if let Some(document_id) = message
-        .and_then(|message| parse_message_text(message.text(), key.as_ref()))
-        .and_then(|meta| meta.d)
-    {
-        delete_ids.push(document_id);
+    let meta = parse_message_text(message.text(), key.as_ref())
+        .ok_or_else(|| "This item couldn't be read, so it wasn't deleted.".to_string())?;
+    let item = meta_to_item(meta, channel_id, message_id);
+    let doomed = if item.item_type == "folder" {
+        // Listed fresh: the cache may not know files added on another device.
+        let listing = list_channel_items(service, channel_id, access_hash, encrypted).await?;
+        with_contents(&listing.items, item)
+    } else {
+        vec![item]
+    };
+
+    for batch in messages_to_delete(&doomed).chunks(DELETE_BATCH) {
+        service.item_cache.begin_change(channel_id);
+        client
+            .delete_messages(peer, batch)
+            .await
+            .map_err(|error| format!("Failed to delete messages: {error}"))?;
+        record_change(service, channel_id, |items| {
+            items.retain(|item| !batch.contains(&item.message_id))
+        });
     }
-
-    service.item_cache.begin_change(channel_id);
-    client
-        .delete_messages(peer, &delete_ids)
-        .await
-        .map_err(|error| format!("Failed to delete messages: {error}"))?;
-
-    record_change(service, channel_id, |items| remove_item(items, message_id));
-    Ok(())
+    for document_id in doomed.iter().filter_map(|item| item.document_message_id) {
+        forget_local_copies(channel_id, Some(document_id));
+    }
+    Ok(doomed.into_iter().map(|item| item.id).collect())
 }
 
 #[tauri::command]
@@ -230,8 +303,75 @@ pub(crate) async fn delete_item(
     channel_id: i64,
     access_hash: i64,
     message_id: i32,
+    encrypted: bool,
     state: State<'_, TelegramState>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let service = state.service().await?;
-    delete_folder_item(&service, channel_id, access_hash, message_id).await
+    delete_folder_item(&service, channel_id, access_hash, message_id, encrypted).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, parent_id: &str, message_id: i32, document: Option<i32>) -> FileItem {
+        FileItem {
+            id: id.to_string(),
+            name: id.to_string(),
+            item_type: if document.is_some() { "file" } else { "folder" }.to_string(),
+            mime_type: String::new(),
+            size: 0,
+            parent_id: parent_id.to_string(),
+            channel_id: 7,
+            message_id,
+            document_message_id: document,
+            created_at: String::new(),
+            updated_at: String::new(),
+            encrypted_file_key: None,
+        }
+    }
+
+    #[test]
+    fn deleting_a_folder_covers_everything_inside_it_and_nothing_else() {
+        let items = [
+            item("deep.txt", "inner", 14, Some(13)),
+            item("sibling.txt", "other", 12, Some(11)),
+            item("photo.png", "trip", 10, Some(9)),
+            item("inner", "trip", 8, None),
+            item("other", "", 7, None),
+            item("trip", "", 6, None),
+            item("top.txt", "", 5, Some(4)),
+        ];
+        let doomed = with_contents(&items, items[5].clone());
+        let mut ids: Vec<&str> = doomed.iter().map(|item| item.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["deep.txt", "inner", "photo.png", "trip"]);
+    }
+
+    #[test]
+    fn inner_items_are_deleted_before_the_folders_that_show_them() {
+        let items = [
+            item("trip", "", 6, None),
+            item("inner", "trip", 8, None),
+            item("deep.txt", "inner", 14, Some(13)),
+        ];
+        let messages = messages_to_delete(&with_contents(&items, items[0].clone()));
+        assert_eq!(messages, [13, 14, 8, 6]);
+    }
+
+    #[test]
+    fn a_file_is_deleted_alone() {
+        let items = [item("a", "", 2, Some(1)), item("b", "", 4, Some(3))];
+        assert_eq!(
+            messages_to_delete(&with_contents(&items, items[0].clone())),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn folders_that_contain_each_other_do_not_loop_forever() {
+        let items = [item("a", "b", 1, None), item("b", "a", 2, None)];
+        let messages = messages_to_delete(&with_contents(&items, items[0].clone()));
+        assert!(messages.contains(&1) && messages.contains(&2));
+    }
 }

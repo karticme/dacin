@@ -9,9 +9,14 @@
 use crate::channels::commands::{create_channel_entry, delete_channel_entry, list_channel_entries};
 use crate::channels::telegram::peer_from_cache;
 use crate::files::cache;
-use crate::files::commands::{create_folder_item, delete_folder_item, rename_folder_item};
+use crate::files::commands::{
+    create_folder_item, delete_folder_item, find_message, rename_folder_item,
+};
+use crate::files::download::fetch_file;
 use crate::files::storage::{fetch_all_items, list_channel_items, setup_channel};
-use crate::types::{FileItem, TelegramService, TelegramState};
+use crate::files::thumbnail::source_path;
+use crate::files::upload::{upload_file, UploadTarget};
+use crate::types::{ChannelEntry, FileItem, TelegramService, TelegramState};
 use crate::util;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -53,6 +58,193 @@ fn took(step: &str, started: Instant) {
 
 fn named<'a>(items: &'a [FileItem], name: &str) -> Option<&'a FileItem> {
     items.iter().find(|item| item.name == name)
+}
+
+fn cancelled_before_start() -> tokio::sync::Notify {
+    let cancel = tokio::sync::Notify::new();
+    cancel.notify_one();
+    cancel
+}
+
+/// Uploads a file, then downloads what Telegram stored and compares it with the original.
+async fn upload_flow(
+    service: &TelegramService,
+    data_dir: &Path,
+    channel: &ChannelEntry,
+    size: usize,
+) -> Result<(), String> {
+    let (id, hash) = (channel.channel_id, channel.access_hash);
+    let original: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+    let path = data_dir.join("Live Upload.pdf");
+    std::fs::write(&path, &original).map_err(|error| error.to_string())?;
+    let key = service.channel_keys.lock().await.get(&id).copied();
+    let target = UploadTarget {
+        channel_id: id,
+        access_hash: hash,
+        parent_id: String::new(),
+        key,
+    };
+    let upload = |cancel| {
+        upload_file(
+            service,
+            &target,
+            &path,
+            "Live Upload.pdf",
+            size as u64,
+            cancel,
+            |_| {},
+        )
+    };
+
+    let cancelled = cancelled_before_start();
+    ensure(
+        upload(&cancelled).await?.is_none(),
+        "a cancelled upload should create nothing",
+    )?;
+
+    let started = Instant::now();
+    let item = upload(&tokio::sync::Notify::new())
+        .await?
+        .ok_or("the upload was not cancelled")?;
+    took(&format!("upload {size} bytes"), started);
+
+    let listed = list_channel_items(service, id, hash, channel.encrypted)
+        .await?
+        .items;
+    let uploads: Vec<_> = listed.iter().filter(|i| i.item_type == "file").collect();
+    ensure(
+        uploads == [&item],
+        "the channel should list exactly one upload",
+    )?;
+    ensure(
+        item.name == "Live Upload.pdf"
+            && item.size == size as u64
+            && item.mime_type == "application/pdf",
+        "the upload should keep its name, size and type",
+    )?;
+
+    let document_id = item.document_message_id.ok_or("no document message")?;
+    let message = find_message(&service.client, peer_from_cache(id, hash)?, document_id)
+        .await?
+        .ok_or("the document message is missing")?;
+    let media = message.media().ok_or("the message has no file")?;
+    let name_on_telegram = match &media {
+        grammers_client::media::Media::Document(document) => {
+            document.name().unwrap_or_default().to_string()
+        }
+        _ => return Err("the upload is not a document".to_string()),
+    };
+    let mut stored = Vec::new();
+    let mut download = service.client.iter_download(&media);
+    while let Some(chunk) = download.next().await.map_err(|error| error.to_string())? {
+        stored.extend(chunk);
+    }
+
+    match (key, &item.encrypted_file_key) {
+        (Some(_), Some(_)) => ensure(
+            !name_on_telegram.contains("Live")
+                && !stored.windows(251).any(|part| part == &original[..251]),
+            "Telegram should see neither the name nor the contents",
+        )?,
+        (None, None) => ensure(
+            name_on_telegram == "Live Upload.pdf" && stored == original,
+            "a plain upload should be stored as it is",
+        )?,
+        _ => return Err("only encrypted channels should store a file key".to_string()),
+    }
+    ensure(
+        fetch_file(service, &item, hash, &cancelled_before_start(), |_| {})
+            .await?
+            .is_none(),
+        "a cancelled download should keep nothing",
+    )?;
+    let started = Instant::now();
+    let part = fetch_file(service, &item, hash, &tokio::sync::Notify::new(), |_| {})
+        .await?
+        .ok_or("the download was not cancelled")?;
+    took(&format!("download {size} bytes"), started);
+    ensure(
+        std::fs::read(&part.0).map_err(|error| error.to_string())? == original,
+        "the downloaded file should match the original",
+    )?;
+    drop(part);
+
+    let source = source_path(service, &item, hash)
+        .await?
+        .ok_or("the file is small enough to download for a thumbnail")?;
+    ensure(
+        std::fs::read(&source).map_err(|error| error.to_string())? == original,
+        "a thumbnail should be drawn from the original contents",
+    )?;
+    service
+        .thumbnail_sources
+        .finish(&util::file_cache_dir()?, id, document_id, b"")?;
+    let parts = util::file_cache_dir()?.join(util::PARTS_DIR);
+    ensure(
+        std::fs::read_dir(parts)
+            .map_err(|error| error.to_string())?
+            .count()
+            == 0,
+        "no unfinished downloads should stay on disk",
+    )?;
+
+    // Inside a folder in a folder: deleting the outer one must take the file with it.
+    let outer = create_folder_item(service, id, hash, "Outer", "", channel.encrypted).await?;
+    let inner =
+        create_folder_item(service, id, hash, "Inner", &outer.id, channel.encrypted).await?;
+    let nested_target = UploadTarget {
+        parent_id: inner.id.clone(),
+        ..target
+    };
+    let nested = upload_file(
+        service,
+        &nested_target,
+        &path,
+        "Nested.pdf",
+        size as u64,
+        &tokio::sync::Notify::new(),
+        |_| {},
+    )
+    .await?
+    .ok_or("the nested upload was not cancelled")?;
+
+    let mut deleted =
+        delete_folder_item(service, id, hash, outer.message_id, channel.encrypted).await?;
+    deleted.sort();
+    let mut expected = vec![outer.id, inner.id, nested.id.clone()];
+    expected.sort();
+    ensure(
+        deleted == expected,
+        "the folder should go with its contents",
+    )?;
+    let nested_messages = [
+        nested.message_id,
+        nested.document_message_id.ok_or("no document message")?,
+    ];
+    for message_id in nested_messages {
+        ensure(
+            find_message(&service.client, peer_from_cache(id, hash)?, message_id)
+                .await?
+                .is_none(),
+            "the nested file should be gone from Telegram",
+        )?;
+    }
+    ensure(
+        delete_folder_item(service, id, hash, nested.message_id, channel.encrypted)
+            .await?
+            .is_empty(),
+        "deleting an item that is already gone should succeed",
+    )?;
+    let listed = list_channel_items(service, id, hash, channel.encrypted)
+        .await?
+        .items;
+    ensure(
+        listed.iter().any(|i| i.id == item.id) && !listed.iter().any(|i| i.id == nested.id),
+        "only the folder and its contents should be deleted",
+    )?;
+
+    delete_folder_item(service, id, hash, item.message_id, channel.encrypted).await?;
+    Ok(())
 }
 
 async fn channel_flow(
@@ -202,7 +394,7 @@ async fn channel_flow(
     )?;
 
     let started = Instant::now();
-    delete_folder_item(service, id, hash, renamed.message_id).await?;
+    delete_folder_item(service, id, hash, renamed.message_id, encrypted).await?;
     took("delete folder", started);
     ensure(
         named(
@@ -219,6 +411,9 @@ async fn channel_flow(
         named(&listed, "Q4 Reports").is_none() && named(&listed, "Docs").is_some(),
         "Telegram should no longer list the deleted folder",
     )?;
+
+    upload_flow(service, data_dir, &channel, 70_000).await?;
+    upload_flow(service, data_dir, &channel, 11 * 1024 * 1024).await?;
 
     let started = Instant::now();
     let channels = list_channel_entries(service).await?;

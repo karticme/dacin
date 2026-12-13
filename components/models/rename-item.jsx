@@ -14,10 +14,16 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
+import { splitFileName } from "@/lib/item-utils";
 import { cn } from "@/lib/utils";
 
 export default function RenameModal({
@@ -54,13 +60,15 @@ export default function RenameModal({
 }
 
 function RenameForm({ type, name, encrypted, onRename }) {
-  const [value, setValue] = useState(name);
+  const [baseName, extension] =
+    type === "File" ? splitFileName(name) : [name, ""];
+  const [value, setValue] = useState(baseName);
 
   function handleSubmit(event) {
     event.preventDefault();
     const trimmed = value.trim();
     if (!trimmed) return;
-    onRename(trimmed);
+    onRename(trimmed + extension);
   }
 
   return (
@@ -68,10 +76,17 @@ function RenameForm({ type, name, encrypted, onRename }) {
       <DialogPanel className="flex flex-col gap-6">
         <div className="space-y-2">
           <Label>{type} Name</Label>
-          <Input
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-          />
+          <InputGroup>
+            <InputGroupInput
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+            />
+            {extension && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupText>{extension}</InputGroupText>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
         </div>
         {type === "Channel" && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">

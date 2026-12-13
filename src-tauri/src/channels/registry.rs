@@ -29,8 +29,17 @@ fn is_channel_gone(error: &InvocationError) -> bool {
     error.is("CHANNEL_INVALID") || error.is("CHANNEL_PRIVATE")
 }
 
+/// Whether the other channels can still be asked about after this error. They can't after a lost
+/// connection, a rate limit or a session that ended.
+fn concerns_one_channel(error: &InvocationError) -> bool {
+    matches!(error, InvocationError::Rpc(error) if error.code != 401 && error.code != 420)
+}
+
+/// Asks Telegram for the account's channels. One that can't be read right now stays as it is in
+/// `saved`.
 pub(crate) async fn discover_channels(
     client: &grammers_client::Client,
+    saved: &[ChannelEntry],
 ) -> Result<Vec<ChannelEntry>, String> {
     let peers = list_folder_peers(client).await?;
 
@@ -62,6 +71,11 @@ pub(crate) async fn discover_channels(
             Err(error) if is_channel_gone(&error) => {
                 eprintln!("[registry] Channel {channel_id} is gone — removing from folder");
                 stale_ids.push(channel_id);
+                continue;
+            }
+            Err(error) if concerns_one_channel(&error) => {
+                eprintln!("[registry] Could not read channel {channel_id}: {error}");
+                channels.extend(saved.iter().find(|c| c.channel_id == channel_id).cloned());
                 continue;
             }
             Err(error) => return Err(format!("Could not refresh your channels: {error}")),
@@ -168,5 +182,20 @@ mod tests {
         assert!(!is_channel_gone(&rpc_error(500, "INTERNAL")));
         let disconnected = std::io::ErrorKind::ConnectionReset.into();
         assert!(!is_channel_gone(&InvocationError::Io(disconnected)));
+    }
+
+    #[test]
+    fn only_an_error_about_one_channel_lets_the_refresh_go_on() {
+        assert!(concerns_one_channel(&rpc_error(500, "INTERNAL")));
+        assert!(concerns_one_channel(&rpc_error(-503, "TIMEOUT")));
+        assert!(concerns_one_channel(&rpc_error(400, "MSG_ID_INVALID")));
+
+        assert!(!concerns_one_channel(&rpc_error(420, "FLOOD_WAIT")));
+        assert!(!concerns_one_channel(&rpc_error(
+            401,
+            "AUTH_KEY_UNREGISTERED"
+        )));
+        let disconnected = std::io::ErrorKind::ConnectionReset.into();
+        assert!(!concerns_one_channel(&InvocationError::Io(disconnected)));
     }
 }

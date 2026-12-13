@@ -6,6 +6,7 @@ import {
   SquareLockPasswordIcon,
   Settings01Icon,
   ArrowRight01Icon,
+  CheckmarkCircle02Icon,
   Logout01Icon,
   Edit03Icon,
   Delete01Icon,
@@ -48,10 +49,15 @@ import {
   renameChannel,
   signOut,
 } from "@/lib/telegram";
-import { clearProfileCache, getProfile } from "@/lib/profile";
+import {
+  clearProfileCache,
+  fetchAndCacheProfile,
+  getProfile,
+} from "@/lib/profile";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useShortcuts } from "@/hooks/use-shortcuts";
 import { Skeleton } from "@/components/ui/skeleton";
 import SearchUploadTray from "@/components/search-upload-tray";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
@@ -62,7 +68,10 @@ import RenameModal from "@/components/models/rename-item";
 import DeleteModal from "@/components/models/delete-item";
 import { toastManager } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
-import UploadStateSheet from "@/components/models/upload-state-sheet";
+import TransfersSheet, {
+  isTransferActive,
+  transfersLabel,
+} from "@/components/models/transfers-sheet";
 import Truncated from "@/components/utils/truncated";
 
 // Same order as the saved channel list: by lowercase name.
@@ -80,6 +89,9 @@ export default function HubSidebar({
   onChannelChange,
   onCreateFolder,
   onUpload,
+  transfers = [],
+  onCancelTransfer,
+  onClearTransfers,
   channelLoading = false,
   searchQuery,
   onSearchQueryChange,
@@ -89,6 +101,7 @@ export default function HubSidebar({
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useShortcuts({ help: () => setShortcutsOpen(true) });
   const [channels, setChannels] = useState([]);
   const [localActiveChannelId, setLocalActiveChannelId] = useState(null);
   const activeChannelId =
@@ -116,10 +129,25 @@ export default function HubSidebar({
 
   useEffect(() => {
     getProfile()
-      .then((profile) => setProfile(profile))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => null)
+      .then(async (saved) => {
+        setProfile(saved);
+        setLoading(false);
+        if (saved) return;
+        // Usually saved at login; it's missing when that failed or its storage was cleared.
+        await fetchAndCacheProfile();
+        setProfile(await getProfile());
+      })
+      .catch((error) => console.error("[profile] loading failed:", error));
   }, []);
+
+  const refreshChannels = useEffectEvent(() => {
+    listChannels()
+      .then(showChannels)
+      .catch((error) =>
+        toastManager.add({ type: "error", title: String(error) }),
+      );
+  });
 
   useEffect(() => {
     // Instant load from local disk cache
@@ -129,12 +157,11 @@ export default function HubSidebar({
       })
       .catch(() => {});
 
-    // Background fresh network scan
-    listChannels()
-      .then(showChannels)
-      .catch((error) =>
-        toastManager.add({ type: "error", title: String(error) }),
-      );
+    // Background fresh network scan, repeated when the internet connection is back
+    const onOnline = () => refreshChannels();
+    refreshChannels();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, []);
 
   async function handleCreateChannel(name, encrypted = true) {
@@ -251,6 +278,7 @@ export default function HubSidebar({
   }
 
   const isTrayDisabled = loading || channelLoading || !activeChannel;
+  const activeTransfers = transfers.filter(isTransferActive);
 
   return (
     <Sidebar {...props}>
@@ -273,7 +301,9 @@ export default function HubSidebar({
               )}
               <div className="min-w-0">
                 <p className="truncate text-sidebar-primary text-sm font-medium">
-                  {profile?.firstName + "'s Dacin" || "Dacin User"}
+                  {profile?.firstName
+                    ? `${profile.firstName}'s Dacin`
+                    : "Dacin User"}
                 </p>
               </div>
             </>
@@ -312,7 +342,10 @@ export default function HubSidebar({
                       <Hugeicons icon={HardDriveIcon} /> {channel.name}
                       {channel.encrypted && (
                         <SidebarMenuBadge className="opacity-60 group-hover/menu-item:hidden group-has-data-popup-open/menu-item:hidden">
-                          <Hugeicons icon={SquareLockPasswordIcon} className="size-4" />
+                          <Hugeicons
+                            icon={SquareLockPasswordIcon}
+                            className="size-4"
+                          />
                         </SidebarMenuBadge>
                       )}
                     </SidebarMenuButton>
@@ -335,15 +368,31 @@ export default function HubSidebar({
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
-          {/* uploading state */}
-          <UploadStateSheet>
-            <SidebarMenuItem className="my-2 [&_button]:px-3 [&_button]:gap-2.5">
-              <SidebarMenuButton>
-                <Loader direction="up" /> Uploading
-              </SidebarMenuButton>
-              <SidebarMenuBadge>2/7</SidebarMenuBadge>
-            </SidebarMenuItem>
-          </UploadStateSheet>
+          {transfers.length > 0 && (
+            <TransfersSheet
+              transfers={transfers}
+              onCancel={onCancelTransfer}
+              onClear={onClearTransfers}
+            >
+              <SidebarMenuItem className="my-2 [&_button]:px-3 [&_button]:gap-2.5">
+                <SidebarMenuButton>
+                  {activeTransfers.length > 0 ? (
+                    <Loader
+                      direction={
+                        activeTransfers[0].kind === "upload" ? "up" : "down"
+                      }
+                    />
+                  ) : (
+                    <Hugeicons icon={CheckmarkCircle02Icon} />
+                  )}
+                  {transfersLabel(transfers)}
+                </SidebarMenuButton>
+                <SidebarMenuBadge>
+                  {transfers.length - activeTransfers.length}/{transfers.length}
+                </SidebarMenuBadge>
+              </SidebarMenuItem>
+            </TransfersSheet>
+          )}
 
           {loading ? (
             <div className="flex items-center gap-2 p-0.5">
@@ -453,7 +502,7 @@ export default function HubSidebar({
   );
 }
 
-function ChannelMenuItem({ channel, active, onSwitch, onRename, onDelete }) {
+function ChannelMenuItem({ channel, onRename, onDelete }) {
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   return (

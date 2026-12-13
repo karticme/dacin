@@ -640,8 +640,11 @@ export default function Page() {
                   ) : (
                     <>
                       <p className="text-sm text-muted-foreground">
-                        Open Telegram on your phone, go to <span className="text-foreground">Settings → Devices →
-                        Link Desktop Device</span>, and scan this code.
+                        Open Telegram on your phone, go to{" "}
+                        <span className="text-foreground">
+                          Settings → Devices → Link Desktop Device
+                        </span>
+                        , and scan this code.
                       </p>
                       <div
                         role="img"

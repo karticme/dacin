@@ -15,13 +15,14 @@ import {
   TooltipPopup,
   TooltipProvider,
 } from "@/components/ui/tooltip";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
 import AddFolderModal from "@/components/models/add-folder";
+import { useShortcuts } from "@/hooks/use-shortcuts";
 
 export default function SearchUploadTray({
   disabled = false,
@@ -37,18 +38,20 @@ export default function SearchUploadTray({
   const searchQuery = controlledSearchQuery ?? internalSearchQuery;
   const setSearchQuery = onSearchQueryChange ?? setInternalSearchQuery;
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") {
-        if (searchInput.current === document.activeElement) {
-          setSearchOn(false);
-        }
-      }
-    };
+  function openSearch() {
+    if (disabled) return;
+    setSearchOn(true);
+    searchInput.current?.focus();
+  }
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  function handleSearchKeyDown(event) {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    setSearchQuery("");
+    setSearchOn(false);
+    event.currentTarget.blur();
+  }
+
+  useShortcuts({ search: openSearch });
 
   return (
     <div className="relative flex justify-end p-1 *:transform-gpu">
@@ -110,10 +113,7 @@ export default function SearchUploadTray({
                       size="icon-xl"
                       variant="ghost"
                       disabled={disabled}
-                      onClick={() => {
-                        setSearchOn(true);
-                        searchInput.current?.focus();
-                      }}
+                      onClick={openSearch}
                       className="pl-0.5"
                     />
                   }
@@ -132,6 +132,7 @@ export default function SearchUploadTray({
             placeholder="Search items"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
           />
           <InputGroupAddon align="inline-end">
             <Button

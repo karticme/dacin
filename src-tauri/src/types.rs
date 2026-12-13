@@ -1,13 +1,34 @@
 use crate::login::{CodeInfo, PendingCode, QrInfo};
 use grammers_client::client::PasswordToken;
 use grammers_client::Client;
-use grammers_mtsender::{SenderPool, SenderPoolFatHandle};
+use grammers_mtsender::{
+    AutoSleep, ConnectionParams, InvocationError, RetryContext, RetryPolicy, SenderPool,
+    SenderPoolFatHandle,
+};
 use grammers_session::storages::SqliteSession;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Mutex};
+
+/// Repeats a request up to 5 times, one second apart, when the connection is lost: Wi-Fi that has
+/// only just come back often needs a few tries. Everything else is up to grammers' own policy.
+struct RetryLostConnection;
+
+impl RetryPolicy for RetryLostConnection {
+    fn should_retry(&self, context: &RetryContext) -> ControlFlow<(), Duration> {
+        match context.error {
+            InvocationError::Io(_) | InvocationError::Dropped(_)
+                if context.fail_count.get() <= 5 =>
+            {
+                ControlFlow::Continue(Duration::from_secs(1))
+            }
+            _ => AutoSleep::default().should_retry(context),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredCredentials {
@@ -117,6 +138,9 @@ pub(crate) struct TelegramService {
     pub channel_keys: Mutex<HashMap<i64, [u8; 32]>>,
     /// Serialises writes to the on-disk item cache and tracks changes per channel.
     pub item_cache: crate::files::cache::ItemCache,
+    /// Cancel signals of the uploads and downloads that haven't finished, by transfer id.
+    pub transfers: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    pub thumbnail_sources: crate::files::thumbnail::ThumbnailSources,
 }
 
 pub(crate) struct TelegramState {
@@ -163,7 +187,9 @@ impl TelegramState {
         }
         // Keep holding the lock until the files are gone, so no request can open the old
         // session database in between.
-        crate::util::remove_account_files(&crate::util::app_data_dir()?)
+        crate::util::remove_account_files(&crate::util::app_data_dir()?)?;
+        crate::util::remove_dir(&crate::util::file_cache_dir()?)
+            .map_err(|error| format!("Could not remove opened files ({error})"))
     }
 }
 
@@ -186,7 +212,14 @@ impl TelegramService {
             runner,
             handle,
             updates,
-        } = SenderPool::new(session.clone(), api_id);
+        } = SenderPool::with_configuration(
+            session.clone(),
+            api_id,
+            ConnectionParams {
+                retry_policy: Box::new(RetryLostConnection),
+                ..ConnectionParams::default()
+            },
+        );
         let client = Client::new(handle.clone());
         let (login_token_updates, _) = watch::channel(0);
         tauri::async_runtime::spawn(runner.run());
@@ -206,6 +239,8 @@ impl TelegramService {
             session_confirmed_at: Mutex::new(None),
             channel_keys: Mutex::new(HashMap::new()),
             item_cache: crate::files::cache::ItemCache::default(),
+            transfers: Default::default(),
+            thumbnail_sources: Default::default(),
         })
     }
 
@@ -229,5 +264,56 @@ impl TelegramService {
         .await?;
         *self.phone.lock().await = Some(phone);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grammers_mtsender::RpcError;
+    use std::num::NonZeroU32;
+
+    fn retry(error: InvocationError, fail_count: u32) -> ControlFlow<(), Duration> {
+        RetryLostConnection.should_retry(&RetryContext {
+            fail_count: NonZeroU32::new(fail_count).unwrap(),
+            slept_so_far: Duration::ZERO,
+            error,
+        })
+    }
+
+    #[test]
+    fn a_lost_connection_is_retried_five_times() {
+        let lost = || InvocationError::Io(std::io::ErrorKind::ConnectionReset.into());
+        let dropped = || InvocationError::Dropped("the connection ended");
+        let again = ControlFlow::Continue(Duration::from_secs(1));
+        for fail_count in 1..=5 {
+            assert_eq!(retry(lost(), fail_count), again);
+            assert_eq!(retry(dropped(), fail_count), again);
+        }
+        assert_eq!(retry(lost(), 6), ControlFlow::Break(()));
+        assert_eq!(retry(dropped(), 6), ControlFlow::Break(()));
+    }
+
+    #[test]
+    fn telegrams_own_answers_are_handled_as_before() {
+        let answer = |code, name: &str, value| {
+            InvocationError::Rpc(RpcError {
+                code,
+                name: name.to_string(),
+                value,
+                caused_by: None,
+            })
+        };
+        let wait = |seconds| answer(420, "FLOOD_WAIT", Some(seconds));
+        assert_eq!(
+            retry(wait(30), 1),
+            ControlFlow::Continue(Duration::from_secs(30))
+        );
+        assert_eq!(retry(wait(30), 2), ControlFlow::Break(()));
+        assert_eq!(retry(wait(61), 1), ControlFlow::Break(()));
+        assert_eq!(
+            retry(answer(400, "CHANNEL_INVALID", None), 1),
+            ControlFlow::Break(())
+        );
     }
 }

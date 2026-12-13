@@ -63,13 +63,13 @@ export default function Truncated({ value, className = "", lines = 1 }) {
   return (
     <p
       className={cn(
-        "leading-snug group-data-selected/item:text-info flex max-w-full overflow-hidden whitespace-nowrap",
+        "leading-snug group-data-selected/item:text-info flex max-w-full overflow-hidden whitespace-pre",
         className,
       )}
     >
       <span className="min-w-0 shrink overflow-hidden text-ellipsis flex-[0_1_auto]">
         {fullHead}
-      </span>{" "}
+      </span>
       <span className="shrink-0 min-w-fit">{tail}</span>
     </p>
   );

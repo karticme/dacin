@@ -24,9 +24,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(types::TelegramState::new())
         .setup(|app| {
-            util::init_app_data_dir(app);
+            util::init_app_dirs(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,7 +39,6 @@ pub fn run() {
             auth::start_qr_login,
             auth::wait_qr_login,
             auth::check_password,
-            auth::is_authorized,
             auth::get_profile,
             auth::restore_session,
             auth::sign_out,
@@ -54,6 +54,13 @@ pub fn run() {
             files::commands::create_folder,
             files::commands::rename_item,
             files::commands::delete_item,
+            files::upload::upload_files,
+            files::download::download_file,
+            files::download::open_file,
+            files::transfer::cancel_transfer,
+            files::thumbnail::get_thumbnail,
+            files::thumbnail::get_thumbnail_source,
+            files::thumbnail::save_thumbnail,
             open_url,
         ])
         .run(tauri::generate_context!())

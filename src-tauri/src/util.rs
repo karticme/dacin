@@ -3,8 +3,9 @@ use std::sync::OnceLock;
 use tauri::Manager;
 
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static FILE_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-pub(crate) fn init_app_data_dir(app: &tauri::App) {
+pub(crate) fn init_app_dirs(app: &tauri::App) {
     match app.path().app_local_data_dir() {
         Ok(path) => {
             let app_dir = path.join("Dacin");
@@ -13,6 +14,17 @@ pub(crate) fn init_app_data_dir(app: &tauri::App) {
             }
         }
         Err(error) => eprintln!("[config] Failed to resolve app data directory: {error}"),
+    }
+    match app.path().app_cache_dir() {
+        Ok(path) => {
+            let dir = path.join("files");
+            // Left behind only when Dacin was killed during a download.
+            if let Err(error) = remove_dir(&dir.join(PARTS_DIR)) {
+                eprintln!("[cache] could not remove unfinished downloads: {error}");
+            }
+            let _ = FILE_CACHE_DIR.set(dir);
+        }
+        Err(error) => eprintln!("[config] Failed to resolve the cache directory: {error}"),
     }
 }
 
@@ -25,6 +37,8 @@ pub(crate) const SESSION_MARKER_FILE: &str = ".session_active";
 pub(crate) const CHANNEL_CACHE_FILE: &str = "dacin_channels.json";
 /// Folder holding one file per channel with its cached file and folder metadata.
 pub(crate) const ITEM_CACHE_DIR: &str = "item_cache";
+/// Folder inside the file cache for downloads that haven't finished.
+pub(crate) const PARTS_DIR: &str = "parts";
 /// Marks a session database that a logout could not delete yet; it is deleted on the next start.
 pub(crate) const SESSION_RETIRED_FILE: &str = ".session_retired";
 /// Temporary files SQLite may keep next to the session database.
@@ -37,9 +51,29 @@ pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not resolve a local application data directory".to_string())
 }
 
+/// Where readable copies of opened files are kept. It is the system's cache folder, which
+/// backups such as Time Machine leave out, because files of encrypted channels are decrypted here.
+pub(crate) fn file_cache_dir() -> Result<PathBuf, String> {
+    FILE_CACHE_DIR
+        .get()
+        .cloned()
+        .ok_or_else(|| "Could not resolve the cache directory".to_string())
+}
+
+/// Removes a directory with everything in it; one that doesn't exist counts as removed.
+pub(crate) fn remove_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {error}", dir.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Points the app at a data directory outside Tauri, for tests that need a real session.
 #[cfg(test)]
 pub(crate) fn set_app_data_dir_for_tests(dir: PathBuf) {
+    let _ = FILE_CACHE_DIR.set(dir.join("files"));
     APP_DATA_DIR
         .set(dir)
         .expect("the app data directory can only be set once per test run");
@@ -115,11 +149,7 @@ pub(crate) fn remove_account_files(dir: &Path) -> Result<(), String> {
             .into_iter()
             .map(str::to_string),
     );
-    match std::fs::remove_dir_all(dir.join(ITEM_CACHE_DIR)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => failures.push(format!("{ITEM_CACHE_DIR}: {error}")),
-    }
+    failures.extend(remove_dir(&dir.join(ITEM_CACHE_DIR)).err());
     if !remove_files(dir, session_file_names()).is_empty() {
         std::fs::write(dir.join(SESSION_RETIRED_FILE), b"")
             .map_err(|error| format!("Could not mark the old session for removal: {error}"))?;

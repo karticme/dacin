@@ -1,3 +1,4 @@
+use crate::files::download::forget_local_copies;
 use crate::types::{ChannelEntry, TelegramService, TelegramState};
 use tauri::State;
 
@@ -96,6 +97,7 @@ async fn forget_channel(service: &TelegramService, channel_id: i64) {
     if let Err(error) = removed {
         eprintln!("[cache] could not remove the cache of channel {channel_id}: {error}");
     }
+    forget_local_copies(channel_id, None);
 }
 
 fn gone_channel_ids(before: &[ChannelEntry], now: &[ChannelEntry]) -> Vec<i64> {
@@ -111,7 +113,7 @@ pub(crate) async fn list_channel_entries(
 ) -> Result<Vec<ChannelEntry>, String> {
     // Read before asking Telegram, so a channel created meanwhile isn't mistaken for a gone one.
     let before = read_channel_cache().unwrap_or_default();
-    let channels = discover_channels(&service.client).await?;
+    let channels = discover_channels(&service.client, &before).await?;
     for channel_id in gone_channel_ids(&before, &channels) {
         forget_channel(service, channel_id).await;
     }

@@ -30,14 +30,19 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https://plugin-apis.vercel.app",
+        "img-src": "'self' data: blob: asset: http://asset.localhost https://plugin-apis.vercel.app",
+        "media-src": "asset: http://asset.localhost",
         "font-src": "'self'",
-        "connect-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost asset: http://asset.localhost",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'self'"
       },
-      "dangerousDisableAssetCspModification": ["style-src"]
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPCACHE/files/*/*.thumb"]
+      }
     }
   },
   "bundle": {
