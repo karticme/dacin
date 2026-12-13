@@ -24,7 +24,7 @@ const GridItem = memo(function GridItem({ item, accessHash, ...menu }) {
           <Truncated
             value={item.name}
             lines={2}
-            className="text-muted-foreground text-[13px] text-center group-data-selected/item:text-info group-data-pressed/item:text-info transition-colors ease-in-out break-all"
+            className="text-muted-foreground text-[13px] text-center group-data-selected/item:text-info group-data-pressed/item:text-info transition-colors ease-in-out"
           />
           {formattedSize && (
             <div className="absolute hidden group-data-selected/item:block group-data-pressed/item:hidden -bottom-1 left-1/2 -translate-x-1/2 text-muted-foreground text-[10px] leading-none text-center text-nowrap transition-[display] ease-in-out">

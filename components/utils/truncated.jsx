@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { fitLines } from "@/lib/fit-lines";
 import { cn } from "@/lib/utils";
 
 // One shared canvas context for the whole app — measureText never
@@ -7,38 +8,20 @@ let ctx;
 const getCtx = () =>
   (ctx ??= document.createElement("canvas").getContext("2d"));
 
-function fitMiddle(value, head, tail, container, lines) {
-  const c = getCtx();
-  c.font = getComputedStyle(container).font;
-
-  const budget = container.clientWidth * lines;
-  if (c.measureText(value).width <= budget) return head;
-
-  const room = budget - c.measureText("…" + tail).width;
-  let lo = 0,
-    hi = head.length,
-    best = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (c.measureText(head.slice(0, mid)).width <= room) {
-      best = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return head.slice(0, best) + "…";
-}
-
 export default function Truncated({ value, className = "", lines = 1 }) {
   const isMultiline = lines > 1;
   const ref = useRef(null);
-  const fullHead = value.slice(0, -7);
-  const tail = value.slice(-7);
-  const [head, setHead] = useState(fullHead);
+  const [fitted, setFitted] = useState(value);
 
   useLayoutEffect(() => {
     if (!isMultiline || !ref.current) return;
-    const measure = () =>
-      setHead(fitMiddle(value, fullHead, tail, ref.current, lines));
+    const measure = () => {
+      const context = getCtx();
+      context.font = getComputedStyle(ref.current).font;
+      const width = ref.current.clientWidth;
+      const fits = (text) => context.measureText(text).width <= width;
+      setFitted(fitLines(value, lines, fits));
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(ref.current);
@@ -50,12 +33,11 @@ export default function Truncated({ value, className = "", lines = 1 }) {
       <p
         ref={ref}
         className={cn(
-          "break-all leading-snug overflow-hidden group-data-selected/item:text-info",
+          "leading-snug overflow-hidden whitespace-pre group-data-selected/item:text-info",
           className,
         )}
       >
-        <span>{head}</span>
-        <span>{tail}</span>
+        {fitted}
       </p>
     );
   }
@@ -68,9 +50,9 @@ export default function Truncated({ value, className = "", lines = 1 }) {
       )}
     >
       <span className="min-w-0 shrink overflow-hidden text-ellipsis flex-[0_1_auto]">
-        {fullHead}
+        {value.slice(0, -7)}
       </span>
-      <span className="shrink-0 min-w-fit">{tail}</span>
+      <span className="shrink-0 min-w-fit">{value.slice(-7)}</span>
     </p>
   );
 }
