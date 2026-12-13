@@ -5,11 +5,8 @@ export default function SearchScope({ query, scopes, active, onChange }) {
   const canSwitch = scopes.length > 1;
 
   return (
-    <footer className="w-full h-10 bg-sidebar flex items-center gap-2 border-t px-3.5 text-sm text-muted-foreground select-none">
-      <p className="truncate">
-        Searching for{" "}
-        <span className="text-foreground">&ldquo;{query}&rdquo;</span>
-      </p>
+    <footer className="w-full h-10 bg-sidebar flex flex-row items-center gap-2 border-t px-3.5 text-sm text-muted-foreground select-none">
+      Searching
       <div role="group" aria-label="Where to search" className="flex gap-1.5">
         {scopes.map((scope) => (
           <Badge
@@ -20,14 +17,14 @@ export default function SearchScope({ query, scopes, active, onChange }) {
               render: <button type="button" />,
               "aria-pressed": scope.id === active,
               onClick: () => onChange(scope.id),
-              // Keeps the cursor in the search field, so typing can go on.
               onMouseDown: (event) => event.preventDefault(),
             })}
           >
-            <span className="max-w-48 truncate">In {scope.name}</span>
+            <span className="max-w-48 truncate">{scope.name}</span>
           </Badge>
         ))}
       </div>
+      for <span className="truncate text-foreground font-medium">{query}</span>
     </footer>
   );
 }
