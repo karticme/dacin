@@ -1,5 +1,5 @@
 use crate::types::ChannelEntry;
-use grammers_client::tl;
+use grammers_client::{tl, InvocationError};
 
 use super::folder::list_folder_peers;
 
@@ -21,6 +21,12 @@ pub(crate) fn channel_description(encrypted: bool) -> String {
 /// Detect the encrypted flag from a stored description.
 fn encrypted_from_description(description: &str) -> bool {
     description.starts_with("[Encrypted]")
+}
+
+/// Whether Telegram says the channel no longer exists for this account. Any other failure, such as
+/// a dropped connection or a rate limit, says nothing about the channel.
+fn is_channel_gone(error: &InvocationError) -> bool {
+    error.is("CHANNEL_INVALID") || error.is("CHANNEL_PRIVATE")
 }
 
 pub(crate) async fn discover_channels(
@@ -51,10 +57,14 @@ pub(crate) async fn discover_channels(
             })
             .await;
 
-        let Ok(tl::enums::messages::ChatFull::Full(full)) = full else {
-            eprintln!("[registry] Channel {channel_id} is inaccessible — removing from folder");
-            stale_ids.push(channel_id);
-            continue;
+        let tl::enums::messages::ChatFull::Full(full) = match full {
+            Ok(full) => full,
+            Err(error) if is_channel_gone(&error) => {
+                eprintln!("[registry] Channel {channel_id} is gone — removing from folder");
+                stale_ids.push(channel_id);
+                continue;
+            }
+            Err(error) => return Err(format!("Could not refresh your channels: {error}")),
         };
 
         let about = full.full_chat.about();
@@ -132,4 +142,31 @@ pub(crate) async fn ensure_unique_name(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grammers_client::sender::RpcError;
+
+    fn rpc_error(code: i32, name: &str) -> InvocationError {
+        InvocationError::Rpc(RpcError {
+            code,
+            name: name.to_string(),
+            value: None,
+            caused_by: None,
+        })
+    }
+
+    #[test]
+    fn only_telegrams_own_answer_means_a_channel_is_gone() {
+        assert!(is_channel_gone(&rpc_error(400, "CHANNEL_INVALID")));
+        assert!(is_channel_gone(&rpc_error(406, "CHANNEL_PRIVATE")));
+
+        assert!(!is_channel_gone(&rpc_error(420, "FLOOD_WAIT")));
+        assert!(!is_channel_gone(&rpc_error(401, "AUTH_KEY_UNREGISTERED")));
+        assert!(!is_channel_gone(&rpc_error(500, "INTERNAL")));
+        let disconnected = std::io::ErrorKind::ConnectionReset.into();
+        assert!(!is_channel_gone(&InvocationError::Io(disconnected)));
+    }
 }

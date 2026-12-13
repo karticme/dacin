@@ -50,7 +50,7 @@ import {
 } from "@/lib/telegram";
 import { clearProfileCache, getProfile } from "@/lib/profile";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import SearchUploadTray from "@/components/search-upload-tray";
@@ -64,6 +64,15 @@ import { toastManager } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
 import UploadStateSheet from "@/components/models/upload-state-sheet";
 import Truncated from "@/components/utils/truncated";
+
+// Same order as the saved channel list: by lowercase name.
+function sortChannels(channels) {
+  return [...channels].sort((a, b) => {
+    const left = a.name.toLowerCase();
+    const right = b.name.toLowerCase();
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+}
 
 export default function HubSidebar({
   activeChannel,
@@ -92,6 +101,19 @@ export default function HubSidebar({
     onChannelChange?.(channel);
   }
 
+  // Shows a channel list and keeps the current selection while it still exists, so the
+  // background refresh doesn't reload the open channel or switch away from it.
+  const showChannels = useEffectEvent((items) => {
+    setChannels(items);
+    if (items.some((item) => item.channel_id === activeChannelId)) return;
+    if (items.length > 0) {
+      selectChannel(items[0]);
+    } else if (activeChannelId != null) {
+      setLocalActiveChannelId(null);
+      onChannelChange?.(null);
+    }
+  });
+
   useEffect(() => {
     getProfile()
       .then((profile) => setProfile(profile))
@@ -103,28 +125,13 @@ export default function HubSidebar({
     // Instant load from local disk cache
     getCachedChannels()
       .then((cached) => {
-        if (cached && cached.length > 0) {
-          setChannels(cached);
-          if (cached[0] && !controlledActiveChannelId && !activeChannel) {
-            selectChannel(cached[0]);
-          }
-        }
+        if (cached?.length > 0) showChannels(cached);
       })
       .catch(() => {});
 
     // Background fresh network scan
     listChannels()
-      .then((items) => {
-        setChannels(items);
-        if (items.length > 0) {
-          if (!controlledActiveChannelId && !activeChannel && items[0]) {
-            selectChannel(items[0]);
-          }
-        } else {
-          setLocalActiveChannelId(null);
-          onChannelChange?.(null);
-        }
-      })
+      .then(showChannels)
       .catch((error) =>
         toastManager.add({ type: "error", title: String(error) }),
       );
@@ -132,7 +139,7 @@ export default function HubSidebar({
 
   async function handleCreateChannel(name, encrypted = true) {
     const promise = createChannel(name, encrypted).then((channel) => {
-      setChannels((items) => [...items, channel]);
+      setChannels((items) => sortChannels([...items, channel]));
       selectChannel(channel);
       return channel;
     });
@@ -167,8 +174,10 @@ export default function HubSidebar({
   async function handleRenameChannel(channel, name) {
     const promise = renameChannel(channel.channel_id, name).then((renamed) => {
       setChannels((items) =>
-        items.map((item) =>
-          item.channel_id === renamed.channel_id ? renamed : item,
+        sortChannels(
+          items.map((item) =>
+            item.channel_id === renamed.channel_id ? renamed : item,
+          ),
         ),
       );
       if (activeChannelId === channel.channel_id) {

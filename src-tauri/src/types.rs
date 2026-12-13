@@ -67,7 +67,7 @@ pub(crate) struct ChannelEntry {
     pub encrypted: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileItem {
     pub id: String,
@@ -115,6 +115,8 @@ pub(crate) struct TelegramService {
     /// Per-channel metadata keys derived from Argon2(phone, salt).
     /// Populated by `setup_storage` for encrypted channels.
     pub channel_keys: Mutex<HashMap<i64, [u8; 32]>>,
+    /// Serialises writes to the on-disk item cache and tracks changes per channel.
+    pub item_cache: crate::files::cache::ItemCache,
 }
 
 pub(crate) struct TelegramState {
@@ -203,6 +205,7 @@ impl TelegramService {
             login_token_updates,
             session_confirmed_at: Mutex::new(None),
             channel_keys: Mutex::new(HashMap::new()),
+            item_cache: crate::files::cache::ItemCache::default(),
         })
     }
 

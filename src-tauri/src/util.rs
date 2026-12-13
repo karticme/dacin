@@ -23,6 +23,8 @@ pub(crate) const CREDENTIALS_FILE: &str = "telegram-credentials.json";
 pub(crate) const SESSION_FILE: &str = "telegram-session.sqlite";
 pub(crate) const SESSION_MARKER_FILE: &str = ".session_active";
 pub(crate) const CHANNEL_CACHE_FILE: &str = "dacin_channels.json";
+/// Folder holding one file per channel with its cached file and folder metadata.
+pub(crate) const ITEM_CACHE_DIR: &str = "item_cache";
 /// Marks a session database that a logout could not delete yet; it is deleted on the next start.
 pub(crate) const SESSION_RETIRED_FILE: &str = ".session_retired";
 /// Temporary files SQLite may keep next to the session database.
@@ -33,6 +35,33 @@ pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
         .get()
         .cloned()
         .ok_or_else(|| "Could not resolve a local application data directory".to_string())
+}
+
+/// Points the app at a data directory outside Tauri, for tests that need a real session.
+#[cfg(test)]
+pub(crate) fn set_app_data_dir_for_tests(dir: PathBuf) {
+    APP_DATA_DIR
+        .set(dir)
+        .expect("the app data directory can only be set once per test run");
+}
+
+/// Writes `data` to a temporary file next to `path`, then renames it over `path`, so readers
+/// never see a half-written file and a crash leaves the previous version in place.
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", path.display()))?
+        .to_string_lossy();
+    let temporary = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&temporary, data).map_err(|error| error.to_string())?;
+    std::fs::rename(&temporary, path).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        error.to_string()
+    })
 }
 
 fn credentials_path() -> Result<PathBuf, String> {
@@ -76,16 +105,21 @@ fn remove_files(dir: &Path, names: impl Iterator<Item = String>) -> Vec<String> 
 }
 
 /// Deletes everything Dacin stores locally for the signed-in account: saved phone,
-/// channel cache, logged-in marker, and the Telegram session database. A session database
-/// that can't be deleted yet (for example still locked on Windows) is marked retired and
-/// deleted before the next session opens.
+/// channel cache, item cache, logged-in marker, and the Telegram session database. A session
+/// database that can't be deleted yet (for example still locked on Windows) is marked retired
+/// and deleted before the next session opens.
 pub(crate) fn remove_account_files(dir: &Path) -> Result<(), String> {
-    let failures = remove_files(
+    let mut failures = remove_files(
         dir,
         [CREDENTIALS_FILE, CHANNEL_CACHE_FILE, SESSION_MARKER_FILE]
             .into_iter()
             .map(str::to_string),
     );
+    match std::fs::remove_dir_all(dir.join(ITEM_CACHE_DIR)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => failures.push(format!("{ITEM_CACHE_DIR}: {error}")),
+    }
     if !remove_files(dir, session_file_names()).is_empty() {
         std::fs::write(dir.join(SESSION_RETIRED_FILE), b"")
             .map_err(|error| format!("Could not mark the old session for removal: {error}"))?;
@@ -305,6 +339,31 @@ mod tests {
     fn timestamps_use_an_explicit_utc_offset() {
         let timestamp = jiff::Timestamp::from_second(1).unwrap();
         assert_eq!(rfc3339(timestamp), "1970-01-01T00:00:01+00:00");
+    }
+
+    #[test]
+    fn removing_account_files_also_removes_the_item_cache() {
+        let dir = test_dir("item-cache");
+        let cache_dir = dir.join(ITEM_CACHE_DIR);
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(cache_dir.join("7.json"), b"{}").unwrap();
+
+        remove_account_files(&dir).unwrap();
+
+        assert!(!cache_dir.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_atomic_write_replaces_the_file_and_leaves_no_temporary_file() {
+        let dir = test_dir("atomic");
+        let path = dir.join("cache.json");
+        write_atomic(&path, b"old").unwrap();
+        write_atomic(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

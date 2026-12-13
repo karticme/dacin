@@ -18,7 +18,6 @@ pub(crate) fn read_channel_cache() -> Result<Vec<ChannelEntry>, String> {
 }
 
 pub(crate) fn write_channel_cache(entries: &[ChannelEntry]) -> Result<(), String> {
-    let path = channel_cache_path()?;
-    let data = serde_json::to_string(entries).map_err(|e| e.to_string())?;
-    std::fs::write(&path, &data).map_err(|e| e.to_string())
+    let data = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    util::write_atomic(&channel_cache_path()?, &data)
 }

@@ -29,6 +29,7 @@ import {
   restoreSession,
   verifySession,
   setupStorage,
+  getCachedFiles,
   listFiles,
   createFolder,
   renameItem,
@@ -87,42 +88,57 @@ export default function Layout() {
     }
   }
 
-  // Load items when activeChannel changes
+  // Show the channel's saved items at once, then refresh them from Telegram in the background.
   useEffect(() => {
     if (!activeChannel) return;
 
     let active = true;
+    const { channel_id, access_hash, encrypted } = activeChannel;
 
     async function loadChannelData() {
+      let cached = null;
       try {
-        await setupStorage(
-          activeChannel.channel_id,
-          activeChannel.access_hash,
-          activeChannel.encrypted,
+        cached = await getCachedFiles(channel_id);
+      } catch (error) {
+        console.error("[cache] reading saved items failed:", error);
+      }
+      if (!active) return;
+      if (cached) {
+        setItems(cached);
+        setLoading(false);
+      }
+
+      try {
+        await setupStorage(channel_id, access_hash, encrypted);
+        if (!active) return;
+        const { items: fresh, unreadable } = await listFiles(
+          channel_id,
+          access_hash,
+          encrypted,
         );
         if (!active) return;
-        const fileList = await listFiles(
-          activeChannel.channel_id,
-          activeChannel.access_hash,
-          activeChannel.encrypted,
-        );
-        if (active) {
-          setItems(fileList || []);
+        setItems(fresh);
+        if (unreadable > 0) {
+          toastManager.add({
+            id: "unreadable-items",
+            type: "warning",
+            title: `${unreadable} ${unreadable === 1 ? "item" : "items"} couldn't be decrypted`,
+            description: "They are still in the channel but aren't shown here.",
+          });
         }
       } catch (error) {
-        if (active) {
-          console.error("Failed to load files:", error);
-          toastManager.add({
-            type: "error",
-            title: "Failed to load channel items",
-            description: String(error?.message || error),
-          });
-          setItems([]);
-        }
+        if (!active) return;
+        console.error("Failed to load files:", error);
+        toastManager.add({
+          type: "error",
+          title: cached
+            ? "Couldn't refresh channel items"
+            : "Failed to load channel items",
+          description: String(error?.message || error),
+        });
+        if (!cached) setItems([]);
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (active) setLoading(false);
       }
     }
 

@@ -2,6 +2,8 @@ mod auth;
 mod channels;
 pub(crate) mod crypto;
 mod files;
+#[cfg(test)]
+mod live_tests;
 mod login;
 mod types;
 pub(crate) mod util;
@@ -47,6 +49,7 @@ pub fn run() {
             channels::commands::rename_channel,
             channels::commands::delete_channel,
             files::storage::setup_storage,
+            files::storage::get_cached_files,
             files::storage::list_files,
             files::commands::create_folder,
             files::commands::rename_item,

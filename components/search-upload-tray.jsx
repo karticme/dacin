@@ -95,7 +95,7 @@ export default function SearchUploadTray({
         </div>
         <InputGroup
           className={cn(
-            "overflow-hidden transition-all duration-400 ease-in-out",
+            "overflow-hidden transition-all duration-300 ease-in-out",
             searchOn ? "w-full" : "p-0! m-0! size-11 sm:size-10 border-input",
           )}
         >
@@ -146,14 +146,14 @@ export default function SearchUploadTray({
               <Hugeicons
                 icon={Cancel01Icon}
                 className={cn(
-                  searchIcon,
+                  "absolute transition-transform duration-300 ease-in-out",
                   searchQuery && "-translate-x-6 zoom-75",
                 )}
               />
               <Hugeicons
                 icon={Eraser01Icon}
                 className={cn(
-                  searchIcon,
+                  "absolute transition-transform duration-300 ease-in-out",
                   "rotate-180",
                   !searchQuery && "translate-x-6 zoom-75",
                 )}
@@ -165,5 +165,3 @@ export default function SearchUploadTray({
     </div>
   );
 }
-
-const searchIcon = "absolute transition-transform duration-400 ease-in-out";

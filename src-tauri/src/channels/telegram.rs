@@ -4,6 +4,7 @@ use grammers_session::types::{PeerAuth, PeerId, PeerRef};
 
 use super::folder::{add_peer_to_folder, remove_peer_from_folder};
 use super::registry::{channel_description, channel_title};
+use crate::files::storage::ChannelConfig;
 
 /// Reconstruct a `PeerRef` from cached channel_id + access_hash.
 /// This avoids a full dialog-list scan entirely.
@@ -89,12 +90,18 @@ async fn set_profile_image(client: &grammers_client::Client, peer: &PeerRef) -> 
     Ok(())
 }
 
+/// A channel Dacin just created, with its config and metadata key when it's encrypted.
+pub(crate) struct CreatedChannel {
+    pub peer: PeerRef,
+    pub encryption: Option<(ChannelConfig, [u8; 32])>,
+}
+
 pub(crate) async fn create_private_channel(
     client: &grammers_client::Client,
     phone: &str,
     name: &str,
     encrypted: bool,
-) -> Result<PeerRef, String> {
+) -> Result<CreatedChannel, String> {
     let title = channel_title(name);
     let updates = client
         .invoke(&tl::functions::channels::CreateChannel {
@@ -139,16 +146,18 @@ pub(crate) async fn create_private_channel(
     let input = tl::enums::InputPeer::from(&peer);
 
     // Prepare crypto messages upfront (CPU-only, no I/O)
-    let crypto_msgs: Option<(String, String)> = if encrypted {
+    let encryption = if encrypted {
         let salt = crate::crypto::generate_salt()?;
         let metadata_key = crate::crypto::derive_key(phone, &salt)?;
-        let encoded = crate::crypto::encrypt_b64(
+        let verification = crate::crypto::encrypt_b64(
             &metadata_key,
             crate::util::VERIFICATION_PLAINTEXT.as_bytes(),
         )?;
-        let cfg_msg = serde_json::json!({"t": "cfg", "s": salt}).to_string();
-        let vfy_msg = serde_json::json!({"t": "vfy", "d": encoded}).to_string();
-        Some((cfg_msg, vfy_msg))
+        let config = ChannelConfig {
+            salt,
+            verification: Some(verification),
+        };
+        Some((config, metadata_key))
     } else {
         None
     };
@@ -175,7 +184,9 @@ pub(crate) async fn create_private_channel(
     }
 
     // Send crypto messages sequentially (order matters: cfg before vfy)
-    if let Some((cfg_msg, vfy_msg)) = crypto_msgs {
+    if let Some((config, _)) = &encryption {
+        let cfg_msg = serde_json::json!({"t": "cfg", "s": config.salt}).to_string();
+        let vfy_msg = serde_json::json!({"t": "vfy", "d": config.verification}).to_string();
         client
             .send_message(peer, cfg_msg)
             .await
@@ -186,7 +197,7 @@ pub(crate) async fn create_private_channel(
             .map_err(|error| format!("Failed to send verification message: {error}"))?;
     }
 
-    Ok(peer)
+    Ok(CreatedChannel { peer, encryption })
 }
 
 pub(crate) async fn rename_telegram_channel(
