@@ -34,7 +34,10 @@ import { Loader } from "@/components/ui/loader";
 import AddFolderModal from "@/components/models/add-folder";
 import RenameModal from "@/components/models/rename-item";
 import DeleteModal from "@/components/models/delete-item";
-import { isTransferActive } from "@/components/models/transfers-sheet";
+import {
+  canHideTransfers,
+  isTransferActive,
+} from "@/components/models/transfers-sheet";
 import { toastManager } from "@/components/ui/toast";
 import {
   restoreSession,
@@ -59,8 +62,10 @@ import {
   withFolderDetails,
 } from "@/lib/item-utils";
 import { getNextIndex } from "@/lib/shortcuts";
-import { loadThumbnail } from "@/lib/thumbnails";
+import { drawUpload, loadThumbnail } from "@/lib/thumbnails";
 import { useShortcuts } from "@/hooks/use-shortcuts";
+
+const HIDE_TRANSFERS_AFTER_MS = 8000;
 
 export default function Layout() {
   const router = useRouter();
@@ -75,6 +80,7 @@ export default function Layout() {
   const [searchScope, setSearchScope] = useState("folder");
   const [sortOrder, setSortOrder] = useState("created");
   const [transfers, setTransfers] = useState([]);
+  const [transfersOpen, setTransfersOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   // Closing keeps the item, so the dialog doesn't change its text while it fades out.
   const [dialog, setDialog] = useState({ kind: null, item: null });
@@ -295,20 +301,39 @@ export default function Layout() {
   };
 
   // Shows an upload or download in the transfers panel and keeps it up to date.
-  const trackTransfer = (kind, itemId) => (event) => {
-    const transfer = { ...event, kind, itemId };
+  // `item` is the file that is downloaded or opened; an upload has none yet.
+  const trackTransfer = (kind, item) => (event) => {
+    const transfer = { ...event, kind, itemId: item?.id };
+    const showThumbnail = (loading) =>
+      loading
+        .then((thumbnail) => {
+          if (!thumbnail) return;
+          setTransfers((prev) =>
+            prev.map((t) => (t.id === transfer.id ? { ...t, thumbnail } : t)),
+          );
+        })
+        .catch((error) =>
+          console.warn(`[thumbnail] "${transfer.name}" keeps its icon:`, error),
+        );
     setTransfers((prev) => {
       // A new transfer clears the finished ones.
       if (transfer.status === "queued")
         return [...prev.filter(isTransferActive), transfer];
-      return prev.map((t) => (t.id === transfer.id ? transfer : t));
+      return prev.map((t) =>
+        t.id === transfer.id ? { ...transfer, thumbnail: t.thumbnail } : t,
+      );
     });
+    if (transfer.status === "queued") {
+      if (kind === "upload") setTransfersOpen(true);
+      // For a download only one that exists: making it could download the file twice.
+      showThumbnail(
+        item ? loadThumbnail(item, accessHash, () => false) : drawUpload(event),
+      );
+    }
     if (transfer.status === "done" && transfer.item) {
       addItem(transfer.item);
       // Right away, while the uploaded file is still on this device.
-      loadThumbnail(transfer.item, accessHash).catch((error) =>
-        console.warn("[thumbnail] failed after an upload:", error),
-      );
+      showThumbnail(loadThumbnail(transfer.item, accessHash));
     }
     if (transfer.status === "failed") {
       toastManager.add({
@@ -318,6 +343,19 @@ export default function Layout() {
       });
     }
   };
+
+  const handleTransfersOpenChange = (open) => {
+    setTransfersOpen(open);
+    if (!open) setTransfers((prev) => prev.map((t) => ({ ...t, seen: true })));
+  };
+
+  // Transfers that ended leave the sidebar, counted from closing the sheet if it is open.
+  const hideTransfers = canHideTransfers(transfers) && !transfersOpen;
+  useEffect(() => {
+    if (!hideTransfers) return;
+    const timer = setTimeout(() => setTransfers([]), HIDE_TRANSFERS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [hideTransfers]);
 
   const showError = (title) => (error) =>
     toastManager.add({
@@ -341,7 +379,7 @@ export default function Layout() {
       channelId,
       accessHash,
       item.messageId,
-      trackTransfer("download", item.id),
+      trackTransfer("download", item),
     ).catch(showError(`Couldn't download "${item.name}"`));
   };
 
@@ -472,7 +510,7 @@ export default function Layout() {
       channelId,
       accessHash,
       item.messageId,
-      trackTransfer("open", item.id),
+      trackTransfer("open", item),
     ).catch(showError(`Couldn't open "${item.name}"`));
   };
 
@@ -556,7 +594,12 @@ export default function Layout() {
         onUpload={handleUpload}
         transfers={transfers}
         onCancelTransfer={handleCancelTransfer}
-        onClearTransfers={() => setTransfers([])}
+        transfersOpen={transfersOpen}
+        onTransfersOpenChange={handleTransfersOpenChange}
+        onClearTransfers={() => {
+          setTransfers([]);
+          setTransfersOpen(false);
+        }}
       />
       <Tabs className="flex-1 min-w-0" value={view} onValueChange={setView}>
         <SidebarInset>

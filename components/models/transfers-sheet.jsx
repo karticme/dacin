@@ -1,14 +1,15 @@
+import { useRef } from "react";
 import {
-  Sheet,
-  SheetClose,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetPanel,
-  SheetPopup,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+  Drawer,
+  DrawerClose,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerPanel,
+  DrawerPopup,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import Truncated from "@/components/utils/truncated";
 import {
@@ -19,6 +20,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { formatFileSize } from "@/lib/formats";
 import { getItemThumbnail } from "@/lib/item-utils";
+import { cn } from "@/lib/utils";
 
 const DONE_LABELS = {
   upload: "Uploaded",
@@ -30,6 +32,16 @@ export function isTransferActive(transfer) {
   return transfer.status === "queued" || transfer.status === "running";
 }
 
+// Whether nothing is left to watch. A failure the user hasn't seen yet still is.
+export function canHideTransfers(transfers) {
+  return (
+    transfers.length > 0 &&
+    !transfers.some(
+      (t) => isTransferActive(t) || (t.status === "failed" && !t.seen),
+    )
+  );
+}
+
 export function transfersLabel(transfers) {
   const active = transfers.filter(isTransferActive);
   if (active.length === 0) return "Transfers";
@@ -39,28 +51,32 @@ export function transfersLabel(transfers) {
     : "Downloading";
 }
 
-export default function TransfersSheet({
+export default function TransfersDrawer({
   children,
   transfers,
+  open,
+  onOpenChange,
   onCancel,
   onClear,
 }) {
   const active = transfers.some(isTransferActive);
+  const closeButton = useRef(null);
   return (
-    <Sheet>
-      <SheetTrigger nativeButton={false} render={children} />
-      <SheetPopup showCloseButton={false}>
-        <SheetHeader>
-          <SheetTitle className={active ? "shimmer" : undefined}>
+    <Drawer position="right" open={open} onOpenChange={onOpenChange}>
+      <DrawerTrigger nativeButton={false} render={children} />
+      {/* The first button would cancel an upload, and the Drawer can open by itself. */}
+      <DrawerPopup showCloseButton={false} initialFocus={closeButton}>
+        <DrawerHeader>
+          <DrawerTitle className={active ? "shimmer" : undefined}>
             {transfersLabel(transfers)}
-          </SheetTitle>
-          <SheetDescription>
+          </DrawerTitle>
+          <DrawerDescription>
             {active
               ? "You can keep using Dacin in the meantime."
               : "Nothing in progress."}
-          </SheetDescription>
-        </SheetHeader>
-        <SheetPanel className="flex flex-col gap-6 py-4!">
+          </DrawerDescription>
+        </DrawerHeader>
+        <DrawerPanel className="flex flex-col gap-6 py-4!">
           {transfers.map((transfer) => (
             <TransferRow
               key={transfer.id}
@@ -68,26 +84,35 @@ export default function TransfersSheet({
               onCancel={onCancel}
             />
           ))}
-        </SheetPanel>
-        <SheetFooter variant="bare">
+        </DrawerPanel>
+        <DrawerFooter variant="bare">
           {!active && (
             <Button variant="ghost" onClick={onClear}>
               Clear
             </Button>
           )}
-          <SheetClose render={<Button variant="outline" />}>Close</SheetClose>
-        </SheetFooter>
-      </SheetPopup>
-    </Sheet>
+          <DrawerClose ref={closeButton} render={<Button variant="outline" />}>
+            Close
+          </DrawerClose>
+        </DrawerFooter>
+      </DrawerPopup>
+    </Drawer>
   );
 }
 
 function TransferRow({ transfer, onCancel }) {
-  const { id, kind, name, size, status, percent, error } = transfer;
+  const { id, kind, name, size, status, percent, error, thumbnail } = transfer;
   const running = status === "running";
   return (
     <div className="w-full flex items-center gap-3">
-      <img src={getItemThumbnail({ name })} alt="" className="size-12" />
+      <div className="size-12 shrink-0 flex items-center justify-center">
+        <img
+          src={thumbnail ?? getItemThumbnail({ name })}
+          alt=""
+          className={cn("max-h-full max-w-full", thumbnail && "rounded-xs")}
+          draggable={false}
+        />
+      </div>
       <div className="grid flex-1 min-w-0 gap-1">
         <Truncated
           value={name}

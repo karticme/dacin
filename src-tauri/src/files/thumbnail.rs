@@ -128,6 +128,33 @@ pub(crate) fn get_thumbnail(channel_id: i64, document_id: i32) -> Result<Option<
     Ok(saved_thumbnail(path))
 }
 
+fn allow_in_window(app: &AppHandle, path: &Path) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_file(path)
+        .map_err(|error| error.to_string())
+}
+
+/// Gives the window a file that is being uploaded, to show a thumbnail in the meantime. `None`
+/// once the upload ended.
+#[tauri::command]
+pub(crate) async fn get_upload_source(
+    id: String,
+    app: AppHandle,
+    state: State<'_, TelegramState>,
+) -> Result<Option<PathBuf>, String> {
+    let service = state.service().await?;
+    let path = service
+        .transfers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&id)
+        .and_then(|transfer| transfer.source.clone());
+    if let Some(path) = &path {
+        allow_in_window(&app, path)?;
+    }
+    Ok(path)
+}
+
 /// Gives the window a file to draw a thumbnail from; `save_thumbnail` ends that.
 #[tauri::command]
 pub(crate) async fn get_thumbnail_source(
@@ -141,9 +168,7 @@ pub(crate) async fn get_thumbnail_source(
     let item = cached_item(channel_id, message_id)?;
     let path = source_path(&service, &item, access_hash).await?;
     if let Some(path) = &path {
-        app.asset_protocol_scope()
-            .allow_file(path)
-            .map_err(|error| error.to_string())?;
+        allow_in_window(&app, path)?;
     }
     Ok(path)
 }

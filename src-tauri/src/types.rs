@@ -138,8 +138,7 @@ pub(crate) struct TelegramService {
     pub channel_keys: Mutex<HashMap<i64, [u8; 32]>>,
     /// Serialises writes to the on-disk item cache and tracks changes per channel.
     pub item_cache: crate::files::cache::ItemCache,
-    /// Cancel signals of the uploads and downloads that haven't finished, by transfer id.
-    pub transfers: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    pub transfers: crate::files::transfer::ActiveTransfers,
     pub thumbnail_sources: crate::files::thumbnail::ThumbnailSources,
 }
 

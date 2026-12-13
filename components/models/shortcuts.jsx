@@ -16,7 +16,7 @@ export const MOD = isMac ? "\u2318" : "Ctrl+";
 
 export default function ShortcutsModal({ open, onOpenChange }) {
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
+    <Drawer position="right" open={open} onOpenChange={onOpenChange}>
       <DrawerPopup showBar>
         <DrawerHeader>
           <DrawerTitle>Shortcuts</DrawerTitle>

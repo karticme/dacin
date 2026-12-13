@@ -60,6 +60,7 @@ pub fn run() {
             files::transfer::cancel_transfer,
             files::thumbnail::get_thumbnail,
             files::thumbnail::get_thumbnail_source,
+            files::thumbnail::get_upload_source,
             files::thumbnail::save_thumbnail,
             open_url,
         ])

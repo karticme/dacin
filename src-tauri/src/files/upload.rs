@@ -237,7 +237,7 @@ pub(crate) async fn upload_files(
         let size = tokio::fs::metadata(&path)
             .await
             .map_or(0, |metadata| metadata.len());
-        let transfer = Transfer::queue(&service, &name, size, &on_event);
+        let transfer = Transfer::queue(&service, &name, size, Some(&path), &on_event);
         queue.push((path, name, size, transfer));
     }
 

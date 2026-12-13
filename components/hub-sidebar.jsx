@@ -90,6 +90,8 @@ export default function HubSidebar({
   onCreateFolder,
   onUpload,
   transfers = [],
+  transfersOpen,
+  onTransfersOpenChange,
   onCancelTransfer,
   onClearTransfers,
   channelLoading = false,
@@ -325,7 +327,7 @@ export default function HubSidebar({
         <SidebarGroup className="pt-0">
           <SidebarGroupLabel>Channels</SidebarGroupLabel>
           <AddChannelModal onCreate={handleCreateChannel} />
-          <SidebarGroupContent>
+          <SidebarGroupContent className="mt-1">
             <SidebarMenu>
               {loading ? (
                 Array.from({ length: 3 }).map((_, i) => (
@@ -371,6 +373,8 @@ export default function HubSidebar({
           {transfers.length > 0 && (
             <TransfersSheet
               transfers={transfers}
+              open={transfersOpen}
+              onOpenChange={onTransfersOpenChange}
               onCancel={onCancelTransfer}
               onClear={onClearTransfers}
             >

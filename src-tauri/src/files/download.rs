@@ -258,7 +258,7 @@ async fn transfer_file(
     on_event: &Channel<TransferEvent>,
     keep: impl FnOnce(PartFile) -> Result<(), String>,
 ) -> bool {
-    let transfer = Transfer::queue(service, &item.name, item.size, on_event);
+    let transfer = Transfer::queue(service, &item.name, item.size, None, on_event);
     let fetched = fetch_file(service, item, access_hash, &transfer.cancel, |percent| {
         transfer.report(percent)
     })

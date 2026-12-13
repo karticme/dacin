@@ -2,7 +2,9 @@
 
 use crate::types::{FileItem, TelegramService, TelegramState};
 use serde::Serialize;
-use std::sync::{Arc, PoisonError};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri::ipc::Channel;
 use tauri::State;
 use tokio::sync::Notify;
@@ -63,6 +65,15 @@ impl<F: FnMut(u8)> Progress<F> {
     }
 }
 
+/// The uploads and downloads that haven't finished, by transfer id.
+pub(crate) type ActiveTransfers = Mutex<HashMap<String, ActiveTransfer>>;
+
+pub(crate) struct ActiveTransfer {
+    cancel: Arc<Notify>,
+    /// The file that is uploaded, or `None` for a download.
+    pub source: Option<PathBuf>,
+}
+
 /// One upload or download the user can watch and cancel.
 pub(super) struct Transfer {
     event: TransferEvent,
@@ -76,6 +87,7 @@ impl Transfer {
         service: &TelegramService,
         name: &str,
         size: u64,
+        source: Option<&Path>,
         channel: &Channel<TransferEvent>,
     ) -> Self {
         let transfer = Self {
@@ -92,7 +104,13 @@ impl Transfer {
             .transfers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(transfer.event.id.clone(), transfer.cancel.clone());
+            .insert(
+                transfer.event.id.clone(),
+                ActiveTransfer {
+                    cancel: transfer.cancel.clone(),
+                    source: source.map(Path::to_path_buf),
+                },
+            );
         transfer.send(TransferState::Queued);
         transfer
     }
@@ -130,8 +148,8 @@ pub(crate) async fn cancel_transfer(
         .transfers
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if let Some(cancel) = transfers.get(&id) {
-        cancel.notify_one();
+    if let Some(transfer) = transfers.get(&id) {
+        transfer.cancel.notify_one();
     }
     Ok(())
 }
