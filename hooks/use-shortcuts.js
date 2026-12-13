@@ -2,8 +2,9 @@
 import { useEffect, useEffectEvent } from "react";
 import { getShortcut } from "@/lib/shortcuts";
 
+// Not every popup: an open tooltip must not block the shortcuts.
 const OPEN_POPUP =
-  ':is([role="dialog"], [role="alertdialog"], [role="menu"])[data-open]';
+  ':is([role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="select-popup"])[data-open]';
 const WORKS_WHILE_TYPING = ["help", "search", "rename", "download"];
 
 // Read when focus arrives: by the first key press, a clicked button counts as focus-visible too.
