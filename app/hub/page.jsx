@@ -1,12 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import HubSidebar from "@/components/hub-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import ActionBar from "@/components/action-bar";
 import { Tabs, TabsPanel } from "@/components/ui/tabs";
 import CurrentPath from "@/components/current-path";
+import SearchScope from "@/components/search-scope";
 import GridView from "@/components/view/grid-view";
 import ListView from "@/components/view/list-view";
 import {
@@ -46,6 +54,7 @@ import {
   isFolderItem,
   buildFolderBreadcrumbs,
   getFolderItems,
+  searchItems,
   sortItems,
 } from "@/lib/item-utils";
 import { getNextIndex } from "@/lib/shortcuts";
@@ -62,6 +71,7 @@ export default function Layout() {
   const [history, setHistory] = useState([""]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchScope, setSearchScope] = useState("folder");
   const [sortOrder, setSortOrder] = useState("created");
   const [transfers, setTransfers] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -190,6 +200,7 @@ export default function Layout() {
   const navigateToFolder = useCallback(
     (folderId) => {
       setVisitedFolderId(folderId);
+      setSearchQuery("");
       setHistory((prev) => {
         const newHistory = prev.slice(0, historyIndex + 1);
         return [...newHistory, folderId];
@@ -202,6 +213,7 @@ export default function Layout() {
   const handleGoBack = useCallback(() => {
     if (historyIndex > 0) {
       const newIndex = historyIndex - 1;
+      setSearchQuery("");
       setHistoryIndex(newIndex);
       setVisitedFolderId(history[newIndex]);
     }
@@ -210,6 +222,7 @@ export default function Layout() {
   const handleGoForward = useCallback(() => {
     if (historyIndex < history.length - 1) {
       const newIndex = historyIndex + 1;
+      setSearchQuery("");
       setHistoryIndex(newIndex);
       setVisitedFolderId(history[newIndex]);
     }
@@ -236,13 +249,29 @@ export default function Layout() {
     return cur?.name || "Folder";
   }, [currentFolderId, activeChannel, items]);
 
-  // Filter items for the current folder and search, in the chosen order
+  // At the top level the folder is the whole channel, so there is nothing to choose.
+  const searchScopes = [
+    ...(currentFolderId ? [{ id: "folder", name: currentFolderName }] : []),
+    { id: "channel", name: activeChannel?.name },
+  ];
+  const activeScope = currentFolderId ? searchScope : "channel";
+  // Drawing many results must not hold up typing. Clearing the search applies at once, so a folder
+  // opened from the results never shows the old search.
+  const deferredQuery = useDeferredValue(searchQuery);
+  const searchText = (searchQuery && deferredQuery).trim();
+  const isSearching = searchText !== "";
+
+  // The current folder's items or the search results, in the chosen order
   const displayedItems = useMemo(() => {
-    return sortItems(
-      getFolderItems(items, currentFolderId, searchQuery),
-      sortOrder,
-    );
-  }, [items, currentFolderId, searchQuery, sortOrder]);
+    const shown = isSearching
+      ? searchItems(
+          items,
+          activeScope === "channel" ? "" : currentFolderId,
+          searchText,
+        )
+      : getFolderItems(items, currentFolderId);
+    return sortItems(shown, sortOrder);
+  }, [items, currentFolderId, searchText, isSearching, activeScope, sortOrder]);
 
   const isEmpty = displayedItems.length === 0;
   const selectedIndex = displayedItems.findIndex((i) => i.id === selectedId);
@@ -518,7 +547,7 @@ export default function Layout() {
         onCancelTransfer={handleCancelTransfer}
         onClearTransfers={() => setTransfers([])}
       />
-      <Tabs className="flex-1" value={view} onValueChange={setView}>
+      <Tabs className="flex-1 min-w-0" value={view} onValueChange={setView}>
         <SidebarInset>
           <ActionBar
             disabled={!activeChannel || loading || isEmpty}
@@ -553,11 +582,11 @@ export default function Layout() {
                   draggable={false}
                 />
                 <EmptyTitle>
-                  {searchQuery ? "No Results Found" : "Folder is Empty"}
+                  {isSearching ? "No Results Found" : "Folder is Empty"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {searchQuery
-                    ? `No items matching "${searchQuery}".`
+                  {isSearching
+                    ? `No items matching "${searchText}".`
                     : "No files or folders yet."}
                 </EmptyDescription>
               </EmptyHeader>
@@ -589,10 +618,19 @@ export default function Layout() {
               </TabsPanel>
             </main>
           )}
-          <CurrentPath
-            breadcrumbs={breadcrumbs}
-            onNavigate={handleBreadcrumbNavigate}
-          />
+          {isSearching ? (
+            <SearchScope
+              query={searchText}
+              scopes={searchScopes}
+              active={activeScope}
+              onChange={setSearchScope}
+            />
+          ) : (
+            <CurrentPath
+              breadcrumbs={breadcrumbs}
+              onNavigate={handleBreadcrumbNavigate}
+            />
+          )}
         </SidebarInset>
       </Tabs>
       <RenameModal
