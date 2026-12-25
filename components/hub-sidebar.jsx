@@ -73,6 +73,7 @@ import TransfersSheet, {
   transfersLabel,
 } from "@/components/models/transfers-sheet";
 import Truncated from "@/components/utils/truncated";
+import ThumbsUpIcon from "@hugeicons/core-free-icons/ThumbsUpIcon";
 
 // Same order as the saved channel list: by lowercase name.
 function sortChannels(channels) {
@@ -488,6 +489,21 @@ export default function HubSidebar({
                       {isMac ? "\u2303\u21E7/" : "Ctrl+Shift+/"}
                     </MenuShortcut>
                   </MenuItem>
+                  <MenuSeparator />
+
+                  <MenuItem>
+                    <Hugeicons icon={ThumbsUpIcon} /> Feedback / Report
+                  </MenuItem>
+                  <MenuItem>
+                    Created by
+                    <img
+                      src="https://avatars.githubusercontent.com/u/136328390?v=4"
+                      className="size-4 -mx-0.5 rounded-[5px] border"
+                      alt="Creator"
+                    />
+                    @kartic
+                  </MenuItem>
+
                   <MenuSeparator />
                   <MenuItem variant="destructive" onClick={handleLogout}>
                     <Hugeicons icon={Logout01Icon} /> Logout

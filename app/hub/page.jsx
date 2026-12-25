@@ -4,6 +4,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -47,25 +48,33 @@ import {
   listFiles,
   createFolder,
   uploadFiles,
-  downloadFile,
+  downloadFiles,
   openFile,
   cancelTransfer,
   renameItem,
   deleteItem,
+  moveItems,
 } from "@/lib/telegram";
 import {
   isFolderItem,
   buildFolderBreadcrumbs,
+  canMoveInto,
   getFolderItems,
   searchItems,
   sortItems,
   withFolderDetails,
 } from "@/lib/item-utils";
 import { getNextIndex } from "@/lib/shortcuts";
+import { nextSelection } from "@/lib/selection";
+import { isMac } from "@/lib/utils";
 import { drawUpload, loadThumbnail } from "@/lib/thumbnails";
 import { useShortcuts } from "@/hooks/use-shortcuts";
+import { useItemDrag } from "@/hooks/use-item-drag";
+import { useRectSelect } from "@/hooks/use-rect-select";
 
 const HIDE_TRANSFERS_AFTER_MS = 8000;
+const NO_SELECTION = { ids: [], anchor: null };
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 export default function Layout() {
   const router = useRouter();
@@ -81,12 +90,14 @@ export default function Layout() {
   const [sortOrder, setSortOrder] = useState("created");
   const [transfers, setTransfers] = useState([]);
   const [transfersOpen, setTransfersOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
+  // `anchor` is the item clicked last: where Shift starts and the arrow keys move on from.
+  const [selection, setSelection] = useState(NO_SELECTION);
   // Closing keeps the item, so the dialog doesn't change its text while it fades out.
-  const [dialog, setDialog] = useState({ kind: null, item: null });
+  const [dialog, setDialog] = useState({ kind: null, items: [] });
   const itemsArea = useRef(null);
   const openChannelId = useRef(null);
-  const [reconnects, setReconnects] = useState(0);
+  // Counts reasons to list the channel again: the connection came back, or a move failed half-way.
+  const [reloads, setReloads] = useState(0);
   const [authorized, setAuthorized] = useState(false);
   // Read once here: React Compiler may evaluate what handlers read while there is no channel yet.
   const channelId = activeChannel?.channel_id;
@@ -130,7 +141,7 @@ export default function Layout() {
   }
 
   useEffect(() => {
-    const handleOnline = () => setReconnects((count) => count + 1);
+    const handleOnline = () => setReloads((count) => count + 1);
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
   }, []);
@@ -196,7 +207,7 @@ export default function Layout() {
     return () => {
       active = false;
     };
-  }, [activeChannel, reconnects]);
+  }, [activeChannel, reloads]);
 
   // A folder deleted here or on another device can still be in the history; show the top level.
   const currentFolderId = items.some((i) => i.id === visitedFolderId)
@@ -291,8 +302,25 @@ export default function Layout() {
   ]);
 
   const isEmpty = displayedItems.length === 0;
-  const selectedIndex = displayedItems.findIndex((i) => i.id === selectedId);
-  const selectedItem = displayedItems[selectedIndex];
+  // Selected items that are hidden by a search or in another folder don't count.
+  const selectedIds = new Set(selection.ids);
+  const selectedItems = displayedItems.filter((i) => selectedIds.has(i.id));
+  const selectedIndex = displayedItems.findIndex(
+    (i) => i.id === selection.anchor,
+  );
+  // Rename and Open act on one item only.
+  const selectedItem = selectedItems.length === 1 ? selectedItems[0] : null;
+  const viewSelection = useMemo(
+    () => ({
+      ids: new Set(selectedItems.map((i) => i.id)),
+      tabStop: displayedItems[Math.max(0, selectedIndex)]?.id,
+      group: {
+        count: selectedItems.length,
+        files: selectedItems.filter((i) => !isFolderItem(i)).length,
+      },
+    }),
+    [selectedItems, displayedItems, selectedIndex],
+  );
 
   // The user may have switched channels while the item was being created.
   const addItem = (item) => {
@@ -302,7 +330,18 @@ export default function Layout() {
 
   // Shows an upload or download in the transfers panel and keeps it up to date.
   // `item` is the file that is downloaded or opened; an upload has none yet.
-  const trackTransfer = (kind, item) => (event) => {
+  // `files` are the items downloaded or opened, in the order Rust lists them; an upload has none.
+  const trackTransfer = (kind, files = []) => {
+    const waiting = [...files];
+    return (event) =>
+      trackEvent(
+        kind,
+        event,
+        event.status === "queued" ? waiting.shift() : undefined,
+      );
+  };
+
+  const trackEvent = (kind, event, item) => {
     const transfer = { ...event, kind, itemId: item?.id };
     const showThumbnail = (loading) =>
       loading
@@ -320,7 +359,9 @@ export default function Layout() {
       if (transfer.status === "queued")
         return [...prev.filter(isTransferActive), transfer];
       return prev.map((t) =>
-        t.id === transfer.id ? { ...transfer, thumbnail: t.thumbnail } : t,
+        t.id === transfer.id
+          ? { ...transfer, itemId: t.itemId, thumbnail: t.thumbnail }
+          : t,
       );
     });
     if (transfer.status === "queued") {
@@ -374,13 +415,22 @@ export default function Layout() {
     ).catch(showError("Couldn't upload files"));
   };
 
-  const handleDownload = (item) => {
-    downloadFile(
+  // Folders can't be downloaded yet, so only the files among `chosen` are.
+  const handleDownload = (chosen) => {
+    const files = chosen.filter((i) => !isFolderItem(i));
+    if (files.length === 0) return;
+    downloadFiles(
       channelId,
       accessHash,
-      item.messageId,
-      trackTransfer("download", item),
-    ).catch(showError(`Couldn't download "${item.name}"`));
+      files.map((i) => i.messageId),
+      trackTransfer("download", files),
+    ).catch(
+      showError(
+        files.length === 1
+          ? `Couldn't download "${files[0].name}"`
+          : `Couldn't download ${plural(files.length, "file")}`,
+      ),
+    );
   };
 
   const handleCancelTransfer = (id) => {
@@ -462,6 +512,49 @@ export default function Layout() {
     return promise;
   };
 
+  // One after another; an item inside a folder that is deleted first is gone by its turn.
+  const handleDeleteItems = (chosen) => {
+    if (chosen.length === 1) return handleDeleteItem(chosen[0]);
+    const deleted = new Set();
+    const removeDeleted = () =>
+      setItems((prev) => prev.filter((i) => !deleted.has(i.id)));
+    const promise = (async () => {
+      try {
+        for (const item of chosen) {
+          const ids = await deleteItem(
+            channelId,
+            accessHash,
+            item.messageId,
+            encrypted,
+          );
+          [item.id, ...ids].forEach((id) => deleted.add(id));
+        }
+      } catch (error) {
+        // Not in a `finally`: React Compiler skips components with one.
+        removeDeleted();
+        throw error;
+      }
+      removeDeleted();
+    })();
+
+    toastManager.promise(promise, {
+      loading: {
+        title: `Deleting ${plural(chosen.length, "item")}`,
+        iconDirection: "down",
+        iconClass: "[&_svg]:text-destructive",
+      },
+      success: () => ({
+        title: `${plural(chosen.length, "item")} deleted`,
+        iconClass: "[&_svg]:text-destructive",
+      }),
+      error: (error) => ({
+        title: "Failed to delete all items",
+        description: String(error?.message || error),
+      }),
+    });
+    return promise;
+  };
+
   const handleDeleteItem = async (item) => {
     if (!activeChannel) return;
 
@@ -510,11 +603,101 @@ export default function Layout() {
       channelId,
       accessHash,
       item.messageId,
-      trackTransfer("open", item),
+      trackTransfer("open", [item]),
     ).catch(showError(`Couldn't open "${item.name}"`));
   };
 
   const closeDialog = () => setDialog({ ...dialog, kind: null });
+
+  // A click with Command (Ctrl outside macOS) or Shift works as in Finder. Without a click (the
+  // context menu, or Tab) an item that is already selected keeps the whole selection.
+  const handleSelect = (id, event) =>
+    setSelection((current) =>
+      event
+        ? nextSelection(
+            current,
+            id,
+            {
+              toggle: isMac ? event.metaKey : event.ctrlKey,
+              range: event.shiftKey,
+            },
+            displayedItems.map((i) => i.id),
+          )
+        : current.ids.includes(id)
+          ? current
+          : { ids: [id], anchor: id },
+    );
+
+  const handleMoveItems = (moved, folderId) => {
+    const folderName = folderId
+      ? items.find((i) => i.id === folderId)?.name
+      : activeChannel.name;
+    const promise = moveItems(
+      channelId,
+      accessHash,
+      moved.map((i) => i.messageId),
+      folderId,
+      encrypted,
+    ).then(
+      (done) => {
+        const byId = new Map(done.map((i) => [i.id, i]));
+        setItems((prev) => prev.map((i) => byId.get(i.id) ?? i));
+      },
+      (error) => {
+        // Some items may have moved before it failed.
+        setReloads((count) => count + 1);
+        throw error;
+      },
+    );
+    toastManager.promise(promise, {
+      loading: {
+        title:
+          moved.length === 1
+            ? `Moving "${moved[0].name}"`
+            : `Moving ${plural(moved.length, "item")}`,
+        iconDirection: "right",
+      },
+      success: () => ({ title: `Moved to "${folderName}"` }),
+      error: (error) => ({
+        title: "Couldn't move everything",
+        description: String(error?.message || error),
+      }),
+    });
+  };
+
+  // Dragging a selected item moves the whole selection; any other item is selected alone first.
+  const {
+    moving,
+    target: dropTarget,
+    onPointerDown: startDrag,
+  } = useItemDrag({
+    start: (itemId) => {
+      if (latestSelection.current.some((i) => i.id === itemId))
+        return latestSelection.current;
+      setSelection({ ids: [itemId], anchor: itemId });
+      return displayedItems.filter((i) => i.id === itemId);
+    },
+    canDrop: (moved, folderId) => canMoveInto(items, moved, folderId),
+    drop: handleMoveItems,
+  });
+
+  // Dragging from anywhere but an item's icon or name draws a rectangle that selects.
+  const { selecting, onPointerDown: startRect } = useRectSelect({
+    items: displayedItems,
+    base: selection,
+    select: setSelection,
+  });
+
+  // The context menu acts on the whole selection when the item is part of it. Read through a ref,
+  // so the menu handlers stay the same and a new selection doesn't redraw every item.
+  const latestSelection = useRef([]);
+  useLayoutEffect(() => {
+    latestSelection.current = selectedItems;
+  });
+  const withSelection = (item) =>
+    latestSelection.current.some((i) => i.id === item.id)
+      ? latestSelection.current
+      : [item];
 
   const handleArrowKey = (event) => {
     const options = itemsArea.current?.querySelectorAll('[role="option"]');
@@ -527,7 +710,8 @@ export default function Layout() {
       gridTemplateColumns.split(" ").length,
     );
     if (index === selectedIndex) return false;
-    // Focusing an item selects it.
+    const { id } = displayedItems[index];
+    setSelection({ ids: [id], anchor: id });
     options[index].focus({ preventScroll: true });
     options[index].scrollIntoView({ block: "nearest" });
   };
@@ -541,35 +725,43 @@ export default function Layout() {
     parent: () => {
       if (!currentFolderId) return false;
       navigateToFolder(breadcrumbs.at(-2).id);
-      setSelectedId(currentFolderId);
+      setSelection({ ids: [currentFolderId], anchor: currentFolderId });
     },
     deselect: () => {
-      if (!selectedItem) return false;
-      setSelectedId(null);
+      // While dragging, Esc only cancels the drag.
+      if (moving.current || selecting.current || selectedItems.length === 0)
+        return false;
+      setSelection(NO_SELECTION);
       document.activeElement.blur();
     },
     rename: () => {
-      if (selectedItem) setDialog({ kind: "rename", item: selectedItem });
+      if (selectedItem) setDialog({ kind: "rename", items: [selectedItem] });
     },
-    download: () => {
-      if (selectedItem && !isFolderItem(selectedItem))
-        handleDownload(selectedItem);
-    },
+    download: () => handleDownload(selectedItems),
     delete: () => {
-      if (selectedItem) setDialog({ kind: "delete", item: selectedItem });
+      if (selectedItems.length > 0)
+        setDialog({ kind: "delete", items: selectedItems });
     },
   });
 
-  const dialogType = isFolderItem(dialog.item) ? "Folder" : "File";
+  const [dialogItem] = dialog.items;
+  const dialogType =
+    dialog.items.length > 1
+      ? plural(dialog.items.length, "Item")
+      : isFolderItem(dialogItem)
+        ? "Folder"
+        : "File";
   const viewProps = {
     data: displayedItems,
     accessHash,
-    selectedId: selectedItem?.id,
-    onSelect: setSelectedId,
+    selection: viewSelection,
+    dropTargetId: dropTarget,
+    onSelect: handleSelect,
     onOpen: handleOpenItem,
-    onRename: (item) => setDialog({ kind: "rename", item }),
-    onDelete: (item) => setDialog({ kind: "delete", item }),
-    onDownload: handleDownload,
+    onRename: (item) => setDialog({ kind: "rename", items: [item] }),
+    onDelete: (item) =>
+      setDialog({ kind: "delete", items: withSelection(item) }),
+    onDownload: (item) => handleDownload(withSelection(item)),
   };
 
   // Nothing that talks to Telegram renders until the session is confirmed.
@@ -662,7 +854,24 @@ export default function Layout() {
           ) : (
             <main
               ref={itemsArea}
-              className="h-[calc(100vh-80px)] overflow-auto"
+              onPointerDown={(event) => {
+                startDrag(event);
+                startRect(event);
+              }}
+              // Not the webview's own drag: it carries the page's selected text out of the app, which
+              // after ⌘A spans every item, and it cuts these drags short.
+              onDragStart={(event) => event.preventDefault()}
+              // A click on empty space clears the selection, as in Finder. Clicks in the item menus
+              // reach here too, through React, but happen outside this element.
+              onClick={(event) => {
+                const { currentTarget, target } = event;
+                if (
+                  currentTarget.contains(target) &&
+                  !target.closest('[role="option"]')
+                )
+                  setSelection(NO_SELECTION);
+              }}
+              className="h-[calc(100vh-80px)] overflow-auto select-none"
             >
               <TabsPanel value="grid" className="overflow-y-auto">
                 <GridView {...viewProps} />
@@ -683,6 +892,7 @@ export default function Layout() {
             <CurrentPath
               breadcrumbs={breadcrumbs}
               onNavigate={handleBreadcrumbNavigate}
+              dropTargetId={dropTarget}
             />
           )}
         </SidebarInset>
@@ -691,16 +901,20 @@ export default function Layout() {
         type={dialogType}
         open={dialog.kind === "rename"}
         onOpenChange={closeDialog}
-        name={dialog.item?.name}
-        onRename={(newName) => handleRenameItem(dialog.item, newName)}
+        name={dialogItem?.name}
+        onRename={(newName) => handleRenameItem(dialogItem, newName)}
       />
       <DeleteModal
         type={dialogType}
         open={dialog.kind === "delete"}
         onOpenChange={closeDialog}
-        name={dialog.item?.name}
-        hasContents={dialogType === "Folder" && !dialog.item.isEmpty}
-        onDelete={() => handleDeleteItem(dialog.item)}
+        name={
+          dialog.items.length > 1
+            ? plural(dialog.items.length, "item")
+            : dialogItem?.name
+        }
+        hasContents={dialog.items.some((i) => isFolderItem(i) && !i.isEmpty)}
+        onDelete={() => handleDeleteItems(dialog.items)}
       />
     </SidebarProvider>
   );

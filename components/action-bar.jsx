@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -44,6 +45,8 @@ export default function ActionBar({
   sortOrder,
   onSortChange,
 }) {
+  const tools = useRef(null);
+
   return (
     <header
       className="w-full h-10 bg-sidebar flex items-center justify-between border-b px-2 tauri-drag-region select-none"
@@ -69,13 +72,18 @@ export default function ActionBar({
               <Hugeicons icon={ArrowRight01Icon} />
             </Button>
           </TooltipTrigger>
-          <TooltipPopup>See folders you viewed previously</TooltipPopup>
+          {/* The bar's tooltips open beside it: with no room above, they would open below, over
+              the list's blurred sticky header, which WebKit draws on top of them. */}
+          <TooltipPopup side="right">
+            See folders you viewed previously
+          </TooltipPopup>
         </Tooltip>
         <h1 className="text-sm font-medium truncate max-w-64">
           {currentFolderName}
         </h1>
       </div>
-      <div className="flex items-center gap-1">
+      {/* Its tooltips open left of the whole group: on a button, a tooltip catches the pointer. */}
+      <div ref={tools} className="flex items-center gap-1">
         <TooltipProvider>
           <Select
             items={SORT_OPTIONS}
@@ -95,7 +103,9 @@ export default function ActionBar({
                 <Hugeicons icon={FilterMailSquareIcon} />
                 <SelectValue />
               </TooltipTrigger>
-              <TooltipPopup>Sort items</TooltipPopup>
+              <TooltipPopup side="left" anchor={tools}>
+                Sort items
+              </TooltipPopup>
             </Tooltip>
             <SelectPopup>
               <SelectGroup>
@@ -133,7 +143,9 @@ export default function ActionBar({
                 >
                   <Hugeicons icon={tab.icon} />
                 </TooltipTrigger>
-                <TooltipPopup>View as {tab.label}</TooltipPopup>
+                <TooltipPopup side="left" anchor={tools}>
+                  View as {tab.label}
+                </TooltipPopup>
               </Tooltip>
             ))}
           </TabsList>

@@ -18,8 +18,13 @@ export default function RootLayout({ children }) {
           enableSystem
           disableTransitionOnChange
         >
+          <ToastProvider position="bottom-center">
+            {/* Base UI's portal setup: popups (tooltips, menus, dialogs) go on body, above this
+                stacking context, so no z-index in the app can cover them. */}
+            <div className="isolate size-full">{children}</div>
+          </ToastProvider>
+          {/* After the toasts: its first warning needs them already listening. */}
           <UtilityProvider />
-          <ToastProvider position="bottom-center">{children}</ToastProvider>
         </ThemeProvider>
       </body>
     </html>

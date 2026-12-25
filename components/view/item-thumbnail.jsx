@@ -5,7 +5,12 @@ import { cn } from "@/lib/utils";
 
 // An item's own thumbnail, or its icon until there is one. Thumbnails are only made for items on
 // screen, since that can mean downloading the file.
-export default function ItemThumbnail({ item, accessHash, className }) {
+export default function ItemThumbnail({
+  item,
+  accessHash,
+  className,
+  ...props
+}) {
   const ref = useRef(null);
   const [thumbnail, setThumbnail] = useState(null);
 
@@ -32,6 +37,7 @@ export default function ItemThumbnail({ item, accessHash, className }) {
   return (
     <img
       ref={ref}
+      {...props}
       src={thumbnail ?? getItemThumbnail(item)}
       alt={item.name}
       className={cn(

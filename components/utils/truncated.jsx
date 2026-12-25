@@ -8,7 +8,12 @@ let ctx;
 const getCtx = () =>
   (ctx ??= document.createElement("canvas").getContext("2d"));
 
-export default function Truncated({ value, className = "", lines = 1 }) {
+export default function Truncated({
+  value,
+  className = "",
+  lines = 1,
+  ...props
+}) {
   const isMultiline = lines > 1;
   const ref = useRef(null);
   const [fitted, setFitted] = useState(value);
@@ -32,6 +37,7 @@ export default function Truncated({ value, className = "", lines = 1 }) {
     return (
       <p
         ref={ref}
+        {...props}
         className={cn(
           "leading-snug overflow-hidden whitespace-pre group-data-selected/item:text-info",
           className,
@@ -44,6 +50,7 @@ export default function Truncated({ value, className = "", lines = 1 }) {
 
   return (
     <p
+      {...props}
       className={cn(
         "leading-snug group-data-selected/item:text-info flex max-w-full overflow-hidden whitespace-pre",
         className,

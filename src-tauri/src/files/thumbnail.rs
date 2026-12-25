@@ -104,7 +104,7 @@ pub(crate) async fn source_path(
         return Ok(Some(path));
     }
 
-    let opened = opened_file(item)?;
+    let opened = opened_file(&util::file_cache_dir()?, item)?;
     let source = if has_size(&opened, item.size) {
         ThumbnailSource::OnDisk(opened)
     } else if item.size > MAX_FETCH_SIZE {

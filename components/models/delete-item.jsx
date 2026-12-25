@@ -35,7 +35,7 @@ export default function DeleteModal({
             </span>{" "}
             ?
             <br />
-            {hasContents && "Everything inside it will be deleted too. "}
+            {hasContents && "Everything inside will be deleted too. "}
             This action can&apos;t be undone.
           </DialogDescription>
         </DialogHeader>

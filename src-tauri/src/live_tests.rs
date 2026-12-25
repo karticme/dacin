@@ -10,7 +10,7 @@ use crate::channels::commands::{create_channel_entry, delete_channel_entry, list
 use crate::channels::telegram::peer_from_cache;
 use crate::files::cache;
 use crate::files::commands::{
-    create_folder_item, delete_folder_item, find_message, rename_folder_item,
+    create_folder_item, delete_folder_item, find_message, move_folder_items, rename_folder_item,
 };
 use crate::files::download::fetch_file;
 use crate::files::storage::{fetch_all_items, list_channel_items, setup_channel};
@@ -207,6 +207,38 @@ async fn upload_flow(
     )
     .await?
     .ok_or("the nested upload was not cancelled")?;
+
+    // Moving: the file up one folder, and a folder that may not go into its own subfolder.
+    let moved = move_folder_items(
+        service,
+        id,
+        hash,
+        &[nested.message_id],
+        &outer.id,
+        channel.encrypted,
+    )
+    .await?;
+    let listed = list_channel_items(service, id, hash, channel.encrypted)
+        .await?
+        .items;
+    ensure(
+        moved.len() == 1
+            && named(&listed, "Nested.pdf").is_some_and(|item| item.parent_id == outer.id),
+        "the file should be in the outer folder after the move",
+    )?;
+    ensure(
+        move_folder_items(
+            service,
+            id,
+            hash,
+            &[outer.message_id],
+            &inner.id,
+            channel.encrypted,
+        )
+        .await
+        .is_err_and(|error| error.contains("into itself")),
+        "a folder should not move into its own subfolder",
+    )?;
 
     let mut deleted =
         delete_folder_item(service, id, hash, outer.message_id, channel.encrypted).await?;
@@ -436,9 +468,26 @@ async fn channel_flow(
     Ok(())
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "uses the real Telegram account saved on this Mac; run it while Dacin is closed"]
-async fn live_channel_and_folder_flow() {
+fn live_channel_and_folder_flow() {
+    // All steps run as one task here, which in a debug build needs more than the 2 MB of stack a
+    // test thread gets: Telegram's answers are decoded through many nested calls.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("start a runtime")
+                .block_on(live_flow())
+        })
+        .expect("start the test thread")
+        .join()
+        .expect("the test thread");
+}
+
+async fn live_flow() {
     dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../.env")).ok();
     let data_dir = copy_saved_session();
     util::set_app_data_dir_for_tests(data_dir.clone());

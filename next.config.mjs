@@ -17,7 +17,6 @@ const nextConfig = {
   },
   experimental: {
     turbopackRustReactCompiler: true,
-    useOffline: true,
   },
 };
 

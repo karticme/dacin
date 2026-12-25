@@ -2,23 +2,29 @@ import { memo } from "react";
 import Truncated from "@/components/utils/truncated";
 import ItemThumbnail from "@/components/view/item-thumbnail";
 import ViewContextMenu from "@/components/view/view-context-menu";
-import { formatFileSize } from "@/lib/formats";
+import { getItemSizeDisplay } from "@/lib/item-utils";
 
 // Memoized: changing the selection must not redraw every item of a big folder.
 const GridItem = memo(function GridItem({ item, accessHash, ...menu }) {
-  const formattedSize = formatFileSize(item.size);
+  const formattedSize = getItemSizeDisplay(item);
 
   return (
     <ViewContextMenu item={item} {...menu}>
       <div className="group/item flex flex-col items-center gap-2 outline-none scroll-my-4 transition-colors ease-in-out cursor-pointer select-none">
-        <div className="w-3/5 aspect-square p-1 rounded-sm group-data-selected/item:bg-muted group-data-pressed/item:bg-muted overflow-hidden transition-colors ease-in-out duration-600 flex items-center justify-center">
+        <div
+          data-drag-handle
+          className="w-3/5 aspect-square p-1 rounded-sm group-data-selected/item:bg-muted group-data-pressed/item:bg-muted group-data-drop-target/item:bg-primary/10 overflow-hidden transition-colors ease-in-out duration-600 flex items-center justify-center"
+        >
           <ItemThumbnail
             item={item}
             accessHash={accessHash}
             className="select-none max-h-full max-w-full"
           />
         </div>
-        <div className="relative flex flex-col pb-2 w-full px-1">
+        <div
+          data-drag-handle
+          className="relative flex flex-col pb-2 w-full px-1"
+        >
           <Truncated
             value={item.name}
             lines={2}
@@ -38,7 +44,8 @@ const GridItem = memo(function GridItem({ item, accessHash, ...menu }) {
 export default function GridView({
   data = [],
   accessHash,
-  selectedId,
+  selection,
+  dropTargetId,
   ...actions
 }) {
   return (
@@ -52,8 +59,10 @@ export default function GridView({
           key={item.id}
           item={item}
           accessHash={accessHash}
-          selected={item.id === selectedId}
-          tabStop={item.id === (selectedId ?? data[0].id)}
+          selected={selection.ids.has(item.id)}
+          tabStop={item.id === selection.tabStop}
+          group={selection.ids.has(item.id) ? selection.group : null}
+          dropTarget={item.id === dropTargetId}
           {...actions}
         />
       ))}

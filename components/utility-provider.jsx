@@ -19,17 +19,21 @@ export function UtilityProvider() {
 
   useShortcuts({ theme: handleChange });
 
-  const handleOffline = useEffectEvent(() => {
-    // The hub stays open: it shows the files saved on this device and keeps its transfers.
-    const inHub = pathname === "/hub";
-    if (!inHub) router.push("/offline");
+  const warnOffline = useEffectEvent(() =>
     toastManager.add({
       id: "internet-connection",
       type: "warning",
       title: "You are offline. Check your internet connection.",
-      description: inHub ? "You can still browse your files." : undefined,
+      description:
+        pathname === "/hub" ? "You can still browse your files." : undefined,
       timeout: 0,
-    });
+    }),
+  );
+
+  const handleOffline = useEffectEvent(() => {
+    // The hub stays open: it shows the files saved on this device and keeps its transfers.
+    if (pathname !== "/hub") router.push("/offline");
+    warnOffline();
   });
 
   useEffect(() => {
@@ -49,6 +53,9 @@ export function UtilityProvider() {
 
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
+    // The event only fires on a change. Starting offline only warns: the login page still has to
+    // open the hub with the files saved on this device.
+    if (!navigator.onLine) warnOffline();
     return () => {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
