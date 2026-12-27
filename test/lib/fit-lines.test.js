@@ -34,3 +34,23 @@ test("letters with marks and emoji are not split", () => {
   expect(fitLines("किताबकिताब", 2, letters).split("\n")[0]).toBe("किताबकि");
   expect(fitLines("👩‍👩‍👧👍🏽👩‍👩‍👧👍🏽🎉", 2, letters)).toBe("👩‍👩‍👧👍🏽👩‍👩‍👧👍🏽\n🎉");
 });
+
+test("on one line a long name is shortened in the middle", () => {
+  expect(fitLines("holiday photo.png", 1, fits)).toBe("ho…oto.png");
+  expect(fitLines("photo.png", 1, fits)).toBe("photo.png");
+});
+
+test("more lines hold more of the name before it is shortened", () => {
+  expect(fitLines("a long holiday photo.png", 3, fits)).toBe(
+    "a long hol\niday photo\n.png",
+  );
+  expect(fitLines("0123456789".repeat(4), 3, fits).split("\n")).toEqual([
+    "0123456789",
+    "0123456789",
+    "01…3456789",
+  ]);
+});
+
+test("an empty name stays empty", () => {
+  expect(fitLines("", 2, fits)).toBe("");
+});

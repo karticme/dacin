@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "End-to-end encrypted cloud storage built on Telegram."
 authors = ["@karticme"]
 edition = "2021"
+publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

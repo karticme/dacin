@@ -1,0 +1,83 @@
+# Checks Dacin on every pull request and every change on main: formatting, lint, tests and the
+# production build, for the page (Bun) and for Rust. Every night it only looks for known security
+# holes in the packages and crates, because they are also found in code that didn't change. GitHub
+# emails when a run fails.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 21 * * *" # 3:00 in India
+
+permissions:
+  contents: read
+
+# A newer push makes the older run useless.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5 # as in package.json
+      - run: bun audit --audit-level=high
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny check
+        working-directory: src-tauri
+
+  web:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5 # as in package.json
+      - run: bun install --frozen-lockfile
+      - name: Code must be formatted as `bun run format` leaves it
+        run: |
+          bun run format
+          git diff --exit-code
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+
+  rust:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What Tauri needs to compile on Linux, from https://v2.tauri.app/start/prerequisites/.
+      - name: Install Tauri's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      # As `bun run lint:rust` and `bun run test:rust` do. The live Telegram test stays ignored.
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked --no-fail-fast

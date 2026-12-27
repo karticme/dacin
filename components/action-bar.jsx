@@ -56,6 +56,7 @@ export default function ActionBar({
         <Tooltip>
           <TooltipTrigger render={<div className="space-x-0.5" />}>
             <Button
+              aria-label="Back"
               size="icon-sm"
               variant="ghost"
               disabled={!canGoBack}
@@ -64,6 +65,7 @@ export default function ActionBar({
               <Hugeicons icon={ArrowLeft01Icon} />
             </Button>
             <Button
+              aria-label="Forward"
               size="icon-sm"
               variant="ghost"
               disabled={!canGoForward}
@@ -135,6 +137,7 @@ export default function ActionBar({
                 <TooltipTrigger
                   render={
                     <TabsTab
+                      aria-label={`View as ${tab.label}`}
                       className="size-6!"
                       value={tab.id}
                       disabled={disabled}

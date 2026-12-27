@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
   canHideTransfers,
+  isTransferActive,
   nextOpening,
+  transfersLabel,
 } from "@/components/models/transfers-sheet";
 
 const canHide = (...statuses) =>
@@ -31,4 +33,26 @@ test("a file being opened is tracked until its download ends", () => {
   for (const status of ["done", "failed", "cancelled"])
     expect(nextOpening(queued, "a", { id: "t1", status }).size).toBe(0);
   expect(nextOpening(none, "a", { id: "t1", status: "done" })).toBe(none);
+});
+
+const label = (...transfers) =>
+  transfersLabel(transfers.map(([kind, status]) => ({ kind, status })));
+
+test("the transfers are named after what is still going on", () => {
+  expect(label(["upload", "running"], ["upload", "queued"])).toBe("Uploading");
+  expect(label(["download", "running"], ["upload", "done"])).toBe(
+    "Downloading",
+  );
+  expect(label(["upload", "running"], ["download", "queued"])).toBe(
+    "Transferring",
+  );
+  expect(label(["upload", "done"], ["download", "failed"])).toBe("Transfers");
+  expect(label()).toBe("Transfers");
+});
+
+test("only a queued or running transfer is still going on", () => {
+  for (const status of ["queued", "running"])
+    expect(isTransferActive({ status })).toBe(true);
+  for (const status of ["done", "failed", "cancelled"])
+    expect(isTransferActive({ status })).toBe(false);
 });

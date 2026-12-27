@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  buildFolderBreadcrumbs,
   canMoveInto,
   fileDragPoint,
   fileDropFolder,
@@ -8,6 +9,7 @@ import {
   getItemThumbnail,
   getItemTypeDisplay,
   getThumbnailKind,
+  isFolderItem,
   searchItems,
   sortItems,
   splitFileName,
@@ -266,4 +268,63 @@ test("dropped files go into the folder under the pointer, or the open one", () =
   expect(fileDropFolder(at("f1", false), area, "open")).toBe(null);
   expect(fileDropFolder(null, area, "open")).toBe(null);
   expect(fileDropFolder(at("f1"), area, null)).toBe(null);
+});
+
+test("an item is a folder whichever way Rust names its type", () => {
+  expect(isFolderItem({ itemType: "folder" })).toBe(true);
+  expect(isFolderItem({ type: "folder" })).toBe(true);
+  expect(isFolderItem({ item_type: "folder" })).toBe(true);
+  expect(isFolderItem({ itemType: "file" })).toBe(false);
+  expect(isFolderItem(null)).toBe(false);
+  expect(isFolderItem(undefined)).toBe(false);
+});
+
+test("the path bar shows the channel, then every folder down to the open one", () => {
+  const items = [
+    folder("docs"),
+    { ...folder("old"), parentId: undefined, parent_id: "docs" },
+    folder("2020", "old"),
+    { id: "f", name: "notes.txt", parentId: "2020", itemType: "file" },
+  ];
+  const path = (id, rootName) =>
+    buildFolderBreadcrumbs(items, id, rootName).map(({ id, name }) => [
+      id,
+      name,
+    ]);
+
+  expect(path("2020", "Photos")).toEqual([
+    ["", "Photos"],
+    ["docs", "docs"],
+    ["old", "old"],
+    ["2020", "2020"],
+  ]);
+  expect(path("", "Photos")).toEqual([["", "Photos"]]);
+});
+
+test("the channel is called Channel when it has no name", () => {
+  expect(buildFolderBreadcrumbs()).toEqual([{ id: "", name: "Channel" }]);
+  expect(buildFolderBreadcrumbs([], "", "")).toEqual([
+    { id: "", name: "Channel" },
+  ]);
+});
+
+test("the path stops at a folder that is gone or isn't a folder", () => {
+  const items = [
+    folder("inner", "deleted"),
+    { id: "file", name: "file", parentId: "", itemType: "file" },
+  ];
+  expect(buildFolderBreadcrumbs(items, "inner", "C")).toEqual([
+    { id: "", name: "C" },
+    { id: "inner", name: "inner" },
+  ]);
+  expect(buildFolderBreadcrumbs(items, "file", "C")).toEqual([
+    { id: "", name: "C" },
+  ]);
+});
+
+test("the path ends when folders contain each other", () => {
+  const items = [folder("a", "b"), folder("b", "a")];
+  const path = buildFolderBreadcrumbs(items, "a", "C");
+  expect(path[0]).toEqual({ id: "", name: "C" });
+  expect(path.length).toBeLessThanOrEqual(51);
 });

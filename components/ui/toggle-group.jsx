@@ -5,19 +5,18 @@ import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
 import { Toggle as ToggleComponent } from "@/components/ui/toggle";
 
-export const ToggleGroupContext = React.createContext({
-  size: "default",
-  variant: "default",
-});
+export const ToggleGroupContext = React.createContext({});
 
 export function ToggleGroup({
   className,
-  variant = "default",
-  size = "default",
+  variant: variantProp,
+  size: sizeProp,
   orientation = "horizontal",
   children,
   ...props
 }) {
+  const variant = variantProp ?? "default";
+  const size = sizeProp ?? "default";
   return (
     <ToggleGroupPrimitive
       className={cn(
@@ -38,7 +37,10 @@ export function ToggleGroup({
       orientation={orientation}
       {...props}
     >
-      <ToggleGroupContext.Provider value={{ size, variant }}>
+      {/* Only what the group sets, so an item's own size and variant apply otherwise. */}
+      <ToggleGroupContext.Provider
+        value={{ size: sizeProp, variant: variantProp }}
+      >
         {children}
       </ToggleGroupContext.Provider>
     </ToggleGroupPrimitive>
@@ -54,8 +56,8 @@ export function ToggleGroupItem({
 }) {
   const context = React.useContext(ToggleGroupContext);
 
-  const resolvedVariant = context.variant || variant;
-  const resolvedSize = context.size || size;
+  const resolvedVariant = context.variant ?? variant ?? "default";
+  const resolvedSize = context.size ?? size ?? "default";
 
   return (
     <ToggleComponent

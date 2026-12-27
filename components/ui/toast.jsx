@@ -262,6 +262,11 @@ function AnchoredToasts({ portalProps }) {
 
 export const toastManager = Toast.createToastManager();
 
+// Shows a promise's progress. Its error toast handles a failure: Base UI's promise rejects again
+// after showing it, and that would go unhandled.
+export const toastPromise = (promise, options) =>
+  toastManager.promise(promise, options).catch(() => {});
+
 export const anchoredToastManager = Toast.createToastManager();
 
 export function ToastProvider({

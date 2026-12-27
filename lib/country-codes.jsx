@@ -48,7 +48,7 @@ export const countryCodes = [
   { name: "Cameroon", dial_code: "+237", code: "CM", emoji: "🇨🇲" },
   { name: "Canada", dial_code: "+1", code: "CA", emoji: "🇨🇦" },
   { name: "Cape Verde", dial_code: "+238", code: "CV", emoji: "🇨🇻" },
-  { name: "Cayman Islands", dial_code: "+ 345", code: "KY", emoji: "🇰🇾" },
+  { name: "Cayman Islands", dial_code: "+1345", code: "KY", emoji: "🇰🇾" },
   {
     name: "Central African Republic",
     dial_code: "+236",

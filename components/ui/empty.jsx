@@ -42,7 +42,12 @@ export function EmptyHeader({ className, ...props }) {
   );
 }
 
-export function EmptyMedia({ className, variant = "default", ...props }) {
+export function EmptyMedia({
+  className,
+  variant = "default",
+  children,
+  ...props
+}) {
   return (
     <div
       className={cn("relative mb-6", className)}
@@ -68,10 +73,9 @@ export function EmptyMedia({ className, variant = "default", ...props }) {
           />
         </>
       )}
-      <div
-        className={cn(emptyMediaVariants({ className, variant }))}
-        {...props}
-      />
+      <div className={cn(emptyMediaVariants({ className, variant }))}>
+        {children}
+      </div>
     </div>
   );
 }

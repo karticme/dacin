@@ -81,3 +81,23 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_that_is_not_https_is_refused_before_anything_opens() {
+        for url in [
+            "http://example.com",
+            "file:///etc/passwd",
+            "tg://resolve?domain=dacin",
+        ] {
+            assert_eq!(
+                open_url(url.to_string()),
+                Err("Only https links can be opened.".to_string()),
+                "{url}"
+            );
+        }
+    }
+}

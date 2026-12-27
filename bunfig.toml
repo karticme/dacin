@@ -1,0 +1,3 @@
+[test]
+root = "test"
+preload = ["./test/setup/happydom.js", "./test/setup/setup.js"]

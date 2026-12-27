@@ -241,3 +241,48 @@ pub(crate) async fn delete_telegram_channel(
         .map_err(|error| format!("Could not delete channel: {error}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grammers_session::types::PeerKind;
+
+    #[test]
+    fn a_cached_channel_becomes_a_channel_reference_with_its_access_hash() {
+        let peer = peer_from_cache(1_234_567_890, -42).unwrap();
+        assert_eq!(peer.id.kind(), PeerKind::Channel);
+        assert_eq!(channel_bare_id(&peer), Ok(1_234_567_890));
+        assert_eq!(peer.auth.hash(), -42);
+    }
+
+    #[test]
+    fn the_first_and_last_ids_of_telegrams_channel_ranges_are_accepted() {
+        // Channels and supergroups, then monoforums (https://core.telegram.org/api/bots/ids).
+        for id in [1, 997_852_516_352, 1_002_147_483_649, 3_000_000_000_000] {
+            let peer = peer_from_cache(id, 7).unwrap();
+            assert_eq!(channel_bare_id(&peer), Ok(id));
+        }
+    }
+
+    #[test]
+    fn a_cached_id_outside_telegrams_channel_ranges_is_refused() {
+        for id in [0, -1, 997_852_516_353, 1_002_147_483_648, 3_000_000_000_001] {
+            assert_eq!(
+                peer_from_cache(id, 7).map(|peer| peer.id),
+                Err(format!("Invalid channel id: {id}"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_without_an_id_has_no_channel_id() {
+        let peer = PeerRef {
+            id: PeerId::self_user(),
+            auth: PeerAuth::default(),
+        };
+        assert_eq!(
+            channel_bare_id(&peer),
+            Err("Telegram channel reference has no id".to_string())
+        );
+    }
+}

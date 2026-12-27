@@ -180,12 +180,16 @@ export default function Page() {
     clearProfileCache().catch((error) =>
       console.error("[session] clearing the cached profile failed:", error),
     );
-    toastManager.add({
-      id: "session-ended",
-      type: "info",
-      title: "Your Telegram session has ended. Log in again.",
-    });
+    // The toasts around this page start listening in their own effect, which runs after this one.
+    const timer = setTimeout(() =>
+      toastManager.add({
+        id: "session-ended",
+        type: "info",
+        title: "Your Telegram session has ended. Log in again.",
+      }),
+    );
     router.replace("/");
+    return () => clearTimeout(timer);
   }, [router]);
 
   useEffect(() => {
@@ -193,7 +197,12 @@ export default function Page() {
 
     async function loadSession() {
       try {
-        const response = await restoreSession();
+        // A session that can't be checked still leads to this build's way of logging in.
+        const response = await restoreSession().catch((error) => {
+          console.error("[session] restore_session failed:", error);
+          if (active) notify("error", errorMessage(error));
+          return null;
+        });
         if (!active) return;
 
         if (response?.state === "authorized") {
@@ -215,9 +224,9 @@ export default function Page() {
         setCheckingSession(false);
       } catch (error) {
         if (!active) return;
-        console.error("[session] restore_session failed:", error);
+        console.error("[session] login_method failed:", error);
         notify("error", errorMessage(error));
-        if (active) setCheckingSession(false);
+        setCheckingSession(false);
       }
     }
 
@@ -458,7 +467,7 @@ export default function Page() {
               aria-label="Dacin Logo"
               className="size-10 bg-[url('/dacin-logo.webp')] bg-cover bg-center bg-no-repeat"
             />
-            <h1 className="text-xl font-semibold">Welcome to Dacin!</h1>
+            <h1 className="text-xl font-semibold">Welcome to Dacin !</h1>
           </div>
 
           {checkingSession ? (
@@ -641,20 +650,17 @@ export default function Page() {
                     <>
                       <p className="text-sm text-muted-foreground">
                         Open Telegram on your phone, go to{" "}
-                        <span className="text-foreground">
+                        <span className="text-foreground font-medium">
                           Settings → Devices → Link Desktop Device
                         </span>
-                        , and scan this code.
+                        , and scan this QR code.
                       </p>
                       <div
                         role="img"
                         aria-label="QR code for logging in with Telegram"
-                        className="self-center [&>svg]:size-40 [&>svg]:-m-2 [&>svg>*]:first:fill-transparent [&>svg>*]:last:fill-foreground"
+                        className="self-center my-4 [&>svg]:size-40 [&>svg]:-m-2 [&>svg>*]:first:fill-transparent [&>svg>*]:last:fill-foreground"
                         dangerouslySetInnerHTML={{ __html: qr.svg }}
                       />
-                      <p className="text-sm text-muted-foreground">
-                        The code refreshes automatically for about 5 minutes.
-                      </p>
                     </>
                   )}
                 </div>
@@ -705,13 +711,12 @@ export default function Page() {
             </>
           )}
 
-          <div className="flex items-center gap-1 text-sm text-muted-foreground">
-            For more check out
-            <OpenLink url="https://github.com/karticme/dacin">dacin</OpenLink>
+          <div className="text-sm text-muted-foreground">
+            For more check out{" "}
+            <OpenLink url="https://github.com/karticme/dacin">dacin</OpenLink>{" "}
             on GitHub.
-          </div>
-          <div className="-mt-4 flex items-center gap-1 text-sm text-muted-foreground">
-            Made with ❤️ by
+            <br />
+            Made with ❤️ by{" "}
             <OpenLink url="https://x.com/karticme">@karticme</OpenLink>
           </div>
         </div>

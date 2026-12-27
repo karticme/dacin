@@ -1,0 +1,20 @@
+# Every Monday GitHub looks for newer versions of what Dacin uses, and suggests them as pull requests.
+# A version has to be a week old, because broken or hacked ones are often found by then. Fixes for
+# known security holes don't wait. For bun GitHub has none, so ci.yml looks for holes every night.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { packages: { patterns: ["*"] } }
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { rust: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ["*"] } }

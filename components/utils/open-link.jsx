@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 export function OpenLink({ url, className, ...props }) {
   return (
     <button
-      type="link"
+      type="button"
       onClick={() =>
         import("@/lib/telegram").then((module) => module.openUrl(url))
       }

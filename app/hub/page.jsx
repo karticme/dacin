@@ -42,7 +42,7 @@ import {
   isTransferActive,
   nextOpening,
 } from "@/components/models/transfers-sheet";
-import { toastManager } from "@/components/ui/toast";
+import { toastManager, toastPromise } from "@/components/ui/toast";
 import {
   restoreSession,
   verifySession,
@@ -512,7 +512,7 @@ export default function Layout() {
   };
 
   // Folder CRUD handlers
-  const handleCreateFolder = async (folderName) => {
+  const handleCreateFolder = (folderName) => {
     if (!activeChannel) return;
 
     const promise = createFolder(
@@ -526,7 +526,7 @@ export default function Layout() {
       return created;
     });
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: "Creating folder",
         description: `Adding "${folderName}" to current folder.`,
@@ -541,11 +541,9 @@ export default function Layout() {
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   };
 
-  const handleRenameItem = async (item, newName) => {
+  const handleRenameItem = (item, newName) => {
     if (!activeChannel) return;
 
     const messageId = item.messageId || item.message_id;
@@ -562,7 +560,7 @@ export default function Layout() {
       return renamed;
     });
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: "Renaming item",
         description: `Updating "${item.name}" -> "${newName}"`,
@@ -577,8 +575,6 @@ export default function Layout() {
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   };
 
   // One after another; an item inside a folder that is deleted first is gone by its turn.
@@ -606,7 +602,7 @@ export default function Layout() {
       removeDeleted();
     })();
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: `Deleting ${plural(chosen.length, "item")}`,
         iconDirection: "down",
@@ -621,10 +617,9 @@ export default function Layout() {
         description: String(error?.message || error),
       }),
     });
-    return promise;
   };
 
-  const handleDeleteItem = async (item) => {
+  const handleDeleteItem = (item) => {
     if (!activeChannel) return;
 
     const messageId = item.messageId || item.message_id;
@@ -640,7 +635,7 @@ export default function Layout() {
 
     const isFolder = isFolderItem(item);
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: `Deleting ${isFolder ? "folder" : "file"}`,
         description: `Removing "${item.name}" from channel.`,
@@ -656,8 +651,6 @@ export default function Layout() {
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   };
 
   const handleOpenItem = (item) => {
@@ -730,7 +723,7 @@ export default function Layout() {
         throw error;
       },
     );
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title:
           moved.length === 1

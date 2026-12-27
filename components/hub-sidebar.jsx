@@ -66,7 +66,7 @@ import ShortcutsModal from "@/components/models/shortcuts";
 import { isMac } from "@/lib/utils";
 import RenameModal from "@/components/models/rename-item";
 import DeleteModal from "@/components/models/delete-item";
-import { toastManager } from "@/components/ui/toast";
+import { toastManager, toastPromise } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
 import TransfersSheet, {
   isTransferActive,
@@ -167,14 +167,14 @@ export default function HubSidebar({
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
-  async function handleCreateChannel(name, encrypted = true) {
+  function handleCreateChannel(name, encrypted = true) {
     const promise = createChannel(name, encrypted).then((channel) => {
       setChannels((items) => sortChannels([...items, channel]));
       selectChannel(channel);
       return channel;
     });
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: "Creating channel",
         description: `${name} : Setting up your channel.`,
@@ -193,15 +193,13 @@ export default function HubSidebar({
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   }
 
   function handleSwitchChannel(channel) {
     selectChannel(channel);
   }
 
-  async function handleRenameChannel(channel, name) {
+  function handleRenameChannel(channel, name) {
     const promise = renameChannel(channel.channel_id, name).then((renamed) => {
       setChannels((items) =>
         sortChannels(
@@ -216,7 +214,7 @@ export default function HubSidebar({
       return renamed;
     });
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: (renamed) => ({
         title: `Renaming channel`,
         description: `Updating channel name ${channel.name} -> ${name}`,
@@ -231,11 +229,9 @@ export default function HubSidebar({
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   }
 
-  async function handleDeleteChannel(channel) {
+  function handleDeleteChannel(channel) {
     const promise = deleteChannel(channel.channel_id).then(() => {
       setChannels((items) =>
         items.filter((item) => item.channel_id !== channel.channel_id),
@@ -246,7 +242,7 @@ export default function HubSidebar({
       }
     });
 
-    toastManager.promise(promise, {
+    toastPromise(promise, {
       loading: {
         title: `Deleting ${channel.name} channel`,
         description: `Removing ${channel.name} from your channels.`,
@@ -262,8 +258,6 @@ export default function HubSidebar({
         description: String(error?.message || error),
       }),
     });
-
-    return promise;
   }
 
   async function handleLogout() {
@@ -442,6 +436,7 @@ export default function HubSidebar({
                       <MenuTrigger
                         render={
                           <SidebarMenuButton
+                            aria-label="Settings"
                             className={cn(
                               "aria-expanded:bg-sidebar-accent",
                               profile && "size-8 ml-auto",
@@ -531,6 +526,7 @@ function ChannelMenuItem({ channel, onRename, onDelete }) {
         <MenuTrigger
           render={
             <SidebarMenuAction
+              aria-label={`Options for ${channel.name}`}
               showOnHover
               className="data-popup-open:opacity-100"
             >

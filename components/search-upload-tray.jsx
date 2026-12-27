@@ -67,6 +67,7 @@ export default function SearchUploadTray({
             <TooltipTrigger
               render={
                 <Button
+                  aria-label="Upload Files"
                   className="flex-1"
                   size="xl"
                   disabled={disabled}
@@ -83,6 +84,7 @@ export default function SearchUploadTray({
               <TooltipTrigger
                 render={
                   <Button
+                    aria-label="Create New Folder"
                     className="flex-1"
                     size="xl"
                     variant="outline"
@@ -110,6 +112,7 @@ export default function SearchUploadTray({
                 <TooltipTrigger
                   render={
                     <Button
+                      aria-label="Search"
                       size="icon-xl"
                       variant="ghost"
                       disabled={disabled}
@@ -136,6 +139,7 @@ export default function SearchUploadTray({
           />
           <InputGroupAddon align="inline-end">
             <Button
+              aria-label={searchQuery ? "Clear search" : "Close search"}
               size="icon-sm"
               variant="secondary"
               className="relative rounded-sm overflow-hidden mr-0.5"

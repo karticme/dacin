@@ -30,7 +30,11 @@ export default function AddChannelModal({ onCreate }) {
     <Dialog open={open} onOpenChange={setOpen}>
       <Tooltip>
         <DialogTrigger
-          render={<TooltipTrigger render={<SidebarGroupAction />} />}
+          render={
+            <TooltipTrigger
+              render={<SidebarGroupAction aria-label="Add Channel" />}
+            />
+          }
         >
           <Hugeicons icon={Add01Icon} />
         </DialogTrigger>
