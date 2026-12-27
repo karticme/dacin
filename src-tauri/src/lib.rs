@@ -9,6 +9,7 @@ mod types;
 pub(crate) mod util;
 
 use dotenvy::dotenv;
+use tauri::{DragDropEvent, Manager, WindowEvent};
 
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -26,6 +27,16 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(types::TelegramState::new())
+        .manage(files::upload::DroppedFiles::default())
+        // A drop on the window's own page comes as a window event, not a webview one. Tauri tells
+        // the page first, but on this same thread, so these are kept before it can ask for them.
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                window
+                    .state::<files::upload::DroppedFiles>()
+                    .set(paths.clone());
+            }
+        })
         .setup(|app| {
             util::init_app_dirs(app);
             Ok(())
@@ -56,6 +67,8 @@ pub fn run() {
             files::commands::delete_item,
             files::commands::move_items,
             files::upload::upload_files,
+            files::upload::upload_dropped,
+            files::upload::forget_dropped,
             files::download::download_files,
             files::download::open_file,
             files::transfer::cancel_transfer,

@@ -25,11 +25,21 @@ import { cn } from "@/lib/utils";
 const DONE_LABELS = {
   upload: "Uploaded",
   download: "Downloaded",
-  open: "Opened",
 };
 
 export function isTransferActive(transfer) {
   return transfer.status === "queued" || transfer.status === "running";
+}
+
+// Files being downloaded to open them, as item id → transfer id, after `event` for `itemId`. The
+// same map comes back when nothing changed, so progress updates don't draw the items again.
+export function nextOpening(opening, itemId, event) {
+  const active = isTransferActive(event);
+  if (active === opening.has(itemId)) return opening;
+  const next = new Map(opening);
+  if (active) next.set(itemId, event.id);
+  else next.delete(itemId);
+  return next;
 }
 
 // Whether nothing is left to watch. A failure the user hasn't seen yet still is.

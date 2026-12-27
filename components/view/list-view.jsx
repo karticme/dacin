@@ -2,24 +2,33 @@ import { memo } from "react";
 import Truncated from "@/components/utils/truncated";
 import ItemThumbnail from "@/components/view/item-thumbnail";
 import ViewContextMenu from "@/components/view/view-context-menu";
+import { Loader } from "@/components/ui/loader";
 import { formatDate } from "@/lib/formats";
 import { getItemSizeDisplay, getItemTypeDisplay } from "@/lib/item-utils";
+import { cn } from "@/lib/utils";
 
 // Memoized: changing the selection must not redraw every item of a big folder.
-const ListItem = memo(function ListItem({ item, accessHash, ...menu }) {
+const ListItem = memo(function ListItem({
+  item,
+  accessHash,
+  opening,
+  ...menu
+}) {
   const formattedSize = getItemSizeDisplay(item) || "-";
   const itemTypeDisplay = getItemTypeDisplay(item);
   const formattedDate = formatDate(item.createdAt || item.created_at);
 
   return (
-    <ViewContextMenu item={item} {...menu}>
+    <ViewContextMenu item={item} opening={opening} {...menu}>
       <div className="group/item grid grid-cols-[20px_repeat(13,minmax(0,1fr))] items-center gap-3 px-2 py-1.5 text-[13px] rounded-sm transition-colors ease-in-out duration-600 data-selected:bg-muted data-pressed:bg-muted data-drop-target:bg-primary/10 nth-[2]:mt-1.5 outline-none scroll-mt-10 scroll-mb-1.5 cursor-pointer select-none">
-        <ItemThumbnail
-          data-drag-handle
-          item={item}
-          accessHash={accessHash}
-          className="size-5"
-        />
+        <div data-drag-handle className="relative size-5">
+          <ItemThumbnail
+            item={item}
+            accessHash={accessHash}
+            className={cn("size-5", opening && "opacity-40")}
+          />
+          {opening && <Loader className="absolute inset-0 m-auto size-4" />}
+        </div>
         <Truncated
           data-drag-handle
           value={item.name}
@@ -42,6 +51,7 @@ export default function ListView({
   accessHash,
   selection,
   dropTargetId,
+  opening,
   ...actions
 }) {
   return (
@@ -69,6 +79,7 @@ export default function ListView({
           tabStop={item.id === selection.tabStop}
           group={selection.ids.has(item.id) ? selection.group : null}
           dropTarget={item.id === dropTargetId}
+          opening={opening.has(item.id)}
           {...actions}
         />
       ))}

@@ -1,5 +1,6 @@
 import {
   ArrowUpRight03Icon,
+  Cancel01Icon,
   Delete01Icon,
   Download01Icon,
   Edit03Icon,
@@ -19,6 +20,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // Makes `children` a selectable item with its context menu. `tabStop` marks the one item that Tab
 // leads to; the arrow keys move on from there. `group` counts the selection this item is part of.
+// `opening` is true while the file is downloaded to open it.
 export default function ViewContextMenu({
   children,
   item,
@@ -26,8 +28,10 @@ export default function ViewContextMenu({
   tabStop,
   group,
   dropTarget,
+  opening,
   onSelect,
   onOpen,
+  onCancelOpen,
   onRename,
   onDelete,
   onDownload,
@@ -56,9 +60,15 @@ export default function ViewContextMenu({
       <ContextMenuPopup align="start">
         {!several && (
           <>
-            <ContextMenuItem onClick={() => onOpen(item)}>
-              <Hugeicons icon={ArrowUpRight03Icon} /> Open
-            </ContextMenuItem>
+            {opening ? (
+              <ContextMenuItem onClick={() => onCancelOpen(item)}>
+                <Hugeicons icon={Cancel01Icon} /> Cancel opening
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem onClick={() => onOpen(item)}>
+                <Hugeicons icon={ArrowUpRight03Icon} /> Open
+              </ContextMenuItem>
+            )}
             <ContextMenuItem onClick={() => onRename(item)}>
               <Hugeicons icon={Edit03Icon} /> Rename
             </ContextMenuItem>

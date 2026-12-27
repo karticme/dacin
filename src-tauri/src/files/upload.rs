@@ -1,5 +1,5 @@
-//! Uploads files picked by the user. Files for encrypted channels are encrypted on this device
-//! with their own key before anything is sent.
+//! Uploads files picked or dropped by the user. Files for encrypted channels are encrypted on
+//! this device with their own key before anything is sent.
 
 use crate::crypto;
 use crate::files::commands::{channel_key, save_new_item};
@@ -11,6 +11,7 @@ use grammers_client::message::InputMessage;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::{Mutex, PoisonError};
 use std::task::{ready, Context, Poll};
 use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
@@ -29,6 +30,28 @@ pub(crate) struct UploadTarget {
     pub access_hash: i64,
     pub parent_id: String,
     pub key: Option<[u8; 32]>,
+}
+
+/// The files last dropped onto the window from the computer, as the window reported them. Drops
+/// upload only these, so the page can never name a file to upload by itself.
+#[derive(Default)]
+pub(crate) struct DroppedFiles(Mutex<Vec<PathBuf>>);
+
+impl DroppedFiles {
+    pub fn set(&self, paths: Vec<PathBuf>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = paths;
+    }
+
+    /// Hands the dropped files out once.
+    fn take(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// The dropped files to upload, in order, and how many other dropped things (folders) are skipped.
+fn split_dropped(paths: Vec<PathBuf>) -> (Vec<PathBuf>, usize) {
+    let (files, skipped): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| path.is_file());
+    (files, skipped.len())
 }
 
 /// Counts the bytes read through it.
@@ -207,28 +230,32 @@ async fn pick_files(window: &WebviewWindow) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
-/// Lets the user pick files and uploads them one after another, reporting each change of state.
-#[tauri::command]
-pub(crate) async fn upload_files(
+async fn upload_target(
+    service: &TelegramService,
     channel_id: i64,
     access_hash: i64,
     parent_id: String,
     encrypted: bool,
-    on_event: Channel<TransferEvent>,
-    window: WebviewWindow,
-    state: State<'_, TelegramState>,
-) -> Result<(), String> {
-    let service = state.service().await?;
-    setup_channel(&service, channel_id, access_hash, encrypted).await?;
-    let target = UploadTarget {
+) -> Result<UploadTarget, String> {
+    setup_channel(service, channel_id, access_hash, encrypted).await?;
+    Ok(UploadTarget {
         channel_id,
         access_hash,
         parent_id,
-        key: channel_key(&service, channel_id, encrypted).await?,
-    };
+        key: channel_key(service, channel_id, encrypted).await?,
+    })
+}
 
+type Queued = (PathBuf, String, u64, Transfer);
+
+/// Reports each file as waiting, in this order.
+async fn queue_uploads(
+    service: &TelegramService,
+    paths: Vec<PathBuf>,
+    on_event: &Channel<TransferEvent>,
+) -> Vec<Queued> {
     let mut queue = Vec::new();
-    for path in pick_files(&window).await? {
+    for path in paths {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -237,14 +264,18 @@ pub(crate) async fn upload_files(
         let size = tokio::fs::metadata(&path)
             .await
             .map_or(0, |metadata| metadata.len());
-        let transfer = Transfer::queue(&service, &name, size, Some(&path), &on_event);
+        let transfer = Transfer::queue(service, &name, size, Some(&path), on_event);
         queue.push((path, name, size, transfer));
     }
+    queue
+}
 
+/// Uploads the queued files one after another, reporting each change of state.
+async fn run_uploads(service: &TelegramService, target: &UploadTarget, queue: Vec<Queued>) {
     for (path, name, size, transfer) in queue {
         let result = upload_file(
-            &service,
-            &target,
+            service,
+            target,
             &path,
             &name,
             size,
@@ -260,9 +291,53 @@ pub(crate) async fn upload_files(
             Ok(None) => TransferState::Cancelled,
             Err(error) => TransferState::Failed { error },
         };
-        transfer.finish(&service, state);
+        transfer.finish(service, state);
     }
+}
+
+/// Lets the user pick files and uploads them one after another, reporting each change of state.
+#[tauri::command]
+pub(crate) async fn upload_files(
+    channel_id: i64,
+    access_hash: i64,
+    parent_id: String,
+    encrypted: bool,
+    on_event: Channel<TransferEvent>,
+    window: WebviewWindow,
+    state: State<'_, TelegramState>,
+) -> Result<(), String> {
+    let service = state.service().await?;
+    let target = upload_target(&service, channel_id, access_hash, parent_id, encrypted).await?;
+    let queue = queue_uploads(&service, pick_files(&window).await?, &on_event).await;
+    run_uploads(&service, &target, queue).await;
     Ok(())
+}
+
+/// Uploads the files just dropped onto the window, like `upload_files`. Returns how many dropped
+/// things were skipped for not being files (folders) once all are waiting, so the page can say so
+/// at once; the uploads go on after that.
+#[tauri::command]
+pub(crate) async fn upload_dropped(
+    channel_id: i64,
+    access_hash: i64,
+    parent_id: String,
+    encrypted: bool,
+    on_event: Channel<TransferEvent>,
+    dropped: State<'_, DroppedFiles>,
+    state: State<'_, TelegramState>,
+) -> Result<usize, String> {
+    let (files, skipped) = split_dropped(dropped.take());
+    let service = state.service().await?;
+    let target = upload_target(&service, channel_id, access_hash, parent_id, encrypted).await?;
+    let queue = queue_uploads(&service, files, &on_event).await;
+    tauri::async_runtime::spawn(async move { run_uploads(&service, &target, queue).await });
+    Ok(skipped)
+}
+
+/// Forgets the files just dropped, for a drop the page doesn't upload, so nothing can later.
+#[tauri::command]
+pub(crate) fn forget_dropped(dropped: State<'_, DroppedFiles>) {
+    dropped.take();
 }
 
 #[cfg(test)]
@@ -277,5 +352,30 @@ mod tests {
         assert!(check_size(MAX_UPLOAD_SIZE + 1)
             .unwrap_err()
             .contains("too large"));
+    }
+
+    #[test]
+    fn only_dropped_files_are_uploaded_and_the_rest_counted() {
+        let dir = std::env::temp_dir().join(format!("dacin-test-drop-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let (files, skipped) = split_dropped(vec![
+            dir.join("b.txt"),
+            dir.join("folder"),
+            dir.join("a.txt"),
+            dir.join("gone.txt"),
+        ]);
+        assert_eq!(files, [dir.join("b.txt"), dir.join("a.txt")]);
+        assert_eq!(skipped, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dropped_files_are_handed_out_once() {
+        let dropped = DroppedFiles::default();
+        dropped.set(vec![PathBuf::from("/a.txt")]);
+        assert_eq!(dropped.take(), [PathBuf::from("/a.txt")]);
+        assert!(dropped.take().is_empty());
     }
 }

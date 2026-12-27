@@ -29,7 +29,7 @@ function ToastIcon({ toast }) {
   return (
     <div
       className={cn(
-        "[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "[&>svg]:h-lh [&>svg]:w-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         toast.iconClass,
       )}
       data-slot="toast-icon"
@@ -53,11 +53,14 @@ function ToastText({ toast }) {
   return (
     <div className="flex flex-col gap-0.5">
       <Toast.Title
-        className={cn("font-medium", toast.type === "loading" && "shimmer")}
+        className={cn(
+          "font-medium break-all line-clamp-2",
+          toast.type === "loading" && "shimmer",
+        )}
         data-slot="toast-title"
       />
       <Toast.Description
-        className="text-muted-foreground"
+        className="text-muted-foreground break-all"
         data-slot="toast-description"
       />
     </div>
@@ -168,7 +171,7 @@ function Toasts({ position, portalProps }) {
               swipeDirection={swipeDirection}
               toast={toast}
             >
-              <Toast.Content className="pointer-events-auto flex items-center justify-between gap-1.5 overflow-hidden px-3.5 py-3 text-sm transition-opacity duration-250 data-behind:not-data-expanded:pointer-events-none data-behind:opacity-0 data-expanded:opacity-100">
+              <Toast.Content className="pointer-events-auto flex items-center justify-between gap-1.5 overflow-hidden px-2.5 py-2 text-sm transition-opacity duration-250 data-behind:not-data-expanded:pointer-events-none data-behind:opacity-0 data-expanded:opacity-100">
                 <div className="flex gap-2">
                   <ToastIcon toast={toast} />
                   <ToastText toast={toast} />
@@ -233,7 +236,7 @@ function AnchoredToasts({ portalProps }) {
                     <Toast.Title data-slot="toast-title" />
                   </Toast.Content>
                 ) : (
-                  <Toast.Content className="pointer-events-auto flex items-center justify-between gap-1.5 overflow-hidden px-3.5 py-3 text-sm">
+                  <Toast.Content className="pointer-events-auto flex items-center justify-between gap-1.5 overflow-hidden px-2.5 py-2 text-sm">
                     <div className="flex gap-2">
                       <ToastIcon toast={toast} />
                       <ToastText toast={toast} />

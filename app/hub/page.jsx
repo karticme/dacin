@@ -4,12 +4,14 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import HubSidebar from "@/components/hub-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import ActionBar from "@/components/action-bar";
@@ -38,6 +40,7 @@ import DeleteModal from "@/components/models/delete-item";
 import {
   canHideTransfers,
   isTransferActive,
+  nextOpening,
 } from "@/components/models/transfers-sheet";
 import { toastManager } from "@/components/ui/toast";
 import {
@@ -48,6 +51,8 @@ import {
   listFiles,
   createFolder,
   uploadFiles,
+  uploadDropped,
+  forgetDropped,
   downloadFiles,
   openFile,
   cancelTransfer,
@@ -59,6 +64,8 @@ import {
   isFolderItem,
   buildFolderBreadcrumbs,
   canMoveInto,
+  fileDragPoint,
+  fileDropFolder,
   getFolderItems,
   searchItems,
   sortItems,
@@ -66,7 +73,7 @@ import {
 } from "@/lib/item-utils";
 import { getNextIndex } from "@/lib/shortcuts";
 import { nextSelection } from "@/lib/selection";
-import { isMac } from "@/lib/utils";
+import { isMac, isWindows } from "@/lib/utils";
 import { drawUpload, loadThumbnail } from "@/lib/thumbnails";
 import { useShortcuts } from "@/hooks/use-shortcuts";
 import { useItemDrag } from "@/hooks/use-item-drag";
@@ -75,6 +82,8 @@ import { useRectSelect } from "@/hooks/use-rect-select";
 const HIDE_TRANSFERS_AFTER_MS = 8000;
 const NO_SELECTION = { ids: [], anchor: null };
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const forgetFailed = (error) =>
+  console.error("[drop] Can't forget dropped files:", error);
 
 export default function Layout() {
   const router = useRouter();
@@ -90,11 +99,18 @@ export default function Layout() {
   const [sortOrder, setSortOrder] = useState("created");
   const [transfers, setTransfers] = useState([]);
   const [transfersOpen, setTransfersOpen] = useState(false);
+  // Files downloaded to open them, as item id → transfer id: a loader on their thumbnail shows
+  // them, not the transfers sheet, which is for uploads and downloads.
+  const [opening, setOpening] = useState(() => new Map());
   // `anchor` is the item clicked last: where Shift starts and the arrow keys move on from.
   const [selection, setSelection] = useState(NO_SELECTION);
   // Closing keeps the item, so the dialog doesn't change its text while it fades out.
   const [dialog, setDialog] = useState({ kind: null, items: [] });
   const itemsArea = useRef(null);
+  // Where files dragged in from the computer would go (a folder id, empty for the top level) while
+  // they are over the items; null otherwise. `dropArea` holds the items or the empty folder.
+  const [fileDrop, setFileDrop] = useState(null);
+  const dropArea = useRef(null);
   const openChannelId = useRef(null);
   // Counts reasons to list the channel again: the connection came back, or a move failed half-way.
   const [reloads, setReloads] = useState(0);
@@ -329,8 +345,8 @@ export default function Layout() {
   };
 
   // Shows an upload or download in the transfers panel and keeps it up to date.
-  // `item` is the file that is downloaded or opened; an upload has none yet.
-  // `files` are the items downloaded or opened, in the order Rust lists them; an upload has none.
+  // `item` is the file that is downloaded; an upload has none yet.
+  // `files` are the items downloaded, in the order Rust lists them; an upload has none.
   const trackTransfer = (kind, files = []) => {
     const waiting = [...files];
     return (event) =>
@@ -414,6 +430,59 @@ export default function Layout() {
       trackTransfer("upload"),
     ).catch(showError("Couldn't upload files"));
   };
+
+  // Files dropped from the computer, into `folderId`. Rust knows which files were dropped.
+  const handleFileDrop = (folderId) =>
+    uploadDropped(
+      channelId,
+      accessHash,
+      folderId,
+      encrypted,
+      trackTransfer("upload"),
+    )
+      .then((skipped) => {
+        if (skipped > 0)
+          toastManager.add({
+            type: "warning",
+            title: `${plural(skipped, "folder")} skipped`,
+            description: "Only files can be uploaded.",
+          });
+      })
+      .catch(showError("Couldn't upload files"));
+
+  // Tauri reports files dragged in from the computer instead of the page's own drag events.
+  const onFileDrag = useEffectEvent(({ type, position }) => {
+    const folder =
+      type === "leave"
+        ? null
+        : fileDropFolder(
+            document.elementFromPoint(
+              ...fileDragPoint(position, isWindows, devicePixelRatio),
+            ),
+            dropArea.current,
+            activeChannel && !loading ? currentFolderId : null,
+          );
+    setFileDrop(type === "drop" ? null : folder);
+    if (type !== "drop") return;
+    if (folder !== null) handleFileDrop(folder);
+    else forgetDropped().catch(forgetFailed);
+  });
+  useEffect(() => {
+    let unlisten;
+    let ended = false;
+    // Files dropped while another page was open were never meant to be uploaded.
+    forgetDropped().catch(forgetFailed);
+    getCurrentWebview()
+      .onDragDropEvent((event) => onFileDrag(event.payload))
+      .then((stop) => (ended ? stop() : (unlisten = stop)))
+      .catch((error) =>
+        console.error("[drop] Can't listen for dropped files:", error),
+      );
+    return () => {
+      ended = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Folders can't be downloaded yet, so only the files among `chosen` are.
   const handleDownload = (chosen) => {
@@ -597,15 +666,27 @@ export default function Layout() {
       return;
     }
     // A second double-click while the file is on its way would open it twice.
-    if (transfers.some((t) => t.itemId === item.id && isTransferActive(t)))
+    if (
+      opening.has(item.id) ||
+      transfers.some((t) => t.itemId === item.id && isTransferActive(t))
+    )
       return;
-    openFile(
-      channelId,
-      accessHash,
-      item.messageId,
-      trackTransfer("open", [item]),
-    ).catch(showError(`Couldn't open "${item.name}"`));
+    openFile(channelId, accessHash, item.messageId, (event) => {
+      setOpening((prev) => nextOpening(prev, item.id, event));
+      if (event.status === "failed")
+        toastManager.add({
+          type: "error",
+          title: `Couldn't open "${item.name}"`,
+          description: event.error,
+        });
+    }).catch(showError(`Couldn't open "${item.name}"`));
   };
+
+  // The thumbnail's loader goes when Rust reports the download cancelled.
+  const handleCancelOpen = (item) =>
+    cancelTransfer(opening.get(item.id)).catch((error) =>
+      console.error("[transfer] cancel_transfer failed:", error),
+    );
 
   const closeDialog = () => setDialog({ ...dialog, kind: null });
 
@@ -755,9 +836,11 @@ export default function Layout() {
     data: displayedItems,
     accessHash,
     selection: viewSelection,
-    dropTargetId: dropTarget,
+    dropTargetId: dropTarget ?? fileDrop,
+    opening,
     onSelect: handleSelect,
     onOpen: handleOpenItem,
+    onCancelOpen: handleCancelOpen,
     onRename: (item) => setDialog({ kind: "rename", items: [item] }),
     onDelete: (item) =>
       setDialog({ kind: "delete", items: withSelection(item) }),
@@ -805,82 +888,96 @@ export default function Layout() {
             sortOrder={sortOrder}
             onSortChange={setSortOrder}
           />
-          {loading ? (
-            <div className="h-[calc(100vh-80px)] flex items-center justify-center gap-3 text-foreground">
-              <Loader className="size-5" />
-            </div>
-          ) : !activeChannel ? (
-            <Empty className="h-[calc(100vh-80px)]">
-              <EmptyHeader>
-                <EmptyTitle>No Channel Selected</EmptyTitle>
-                <EmptyDescription>
-                  Select a channel from the sidebar to view files and folders.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : isEmpty ? (
-            <Empty className="h-[calc(100vh-80px)]">
-              <EmptyHeader>
-                <img
-                  src="/empty-folder.webp"
-                  alt="Empty folder"
-                  className="h-28 rounded-sm mb-6"
-                  draggable={false}
-                />
-                <EmptyTitle>
-                  {isSearching ? "No Results Found" : "Folder is Empty"}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {isSearching
-                    ? `No items matching "${searchText}".`
-                    : "No files or folders yet."}
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <div className="flex gap-3">
-                  <Button onClick={handleUpload}>
-                    <Hugeicons icon={Upload01Icon} />
-                    Upload File
-                  </Button>
-                  <AddFolderModal onCreate={handleCreateFolder}>
-                    <Button variant="outline">
-                      <Hugeicons icon={FolderAddIcon} />
-                      Add Folder
+          <div ref={dropArea} className="relative">
+            {loading ? (
+              <div className="h-[calc(100vh-80px)] flex items-center justify-center gap-3 text-foreground">
+                <Loader className="size-5" />
+              </div>
+            ) : !activeChannel ? (
+              <Empty className="h-[calc(100vh-80px)]">
+                <EmptyHeader>
+                  <EmptyTitle>No Channel Selected</EmptyTitle>
+                  <EmptyDescription>
+                    Select a channel from the sidebar to view files and folders.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : isEmpty ? (
+              <Empty className="h-[calc(100vh-80px)]">
+                <EmptyHeader>
+                  <img
+                    src="/empty-folder.webp"
+                    alt="Empty folder"
+                    className="h-28 rounded-sm mb-6"
+                    draggable={false}
+                  />
+                  <EmptyTitle>
+                    {isSearching ? "No Results Found" : "Folder is Empty"}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {isSearching
+                      ? `No items matching "${searchText}".`
+                      : "No files or folders yet."}
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <div className="flex gap-3">
+                    <Button onClick={handleUpload}>
+                      <Hugeicons icon={Upload01Icon} />
+                      Upload File
                     </Button>
-                  </AddFolderModal>
-                </div>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <main
-              ref={itemsArea}
-              onPointerDown={(event) => {
-                startDrag(event);
-                startRect(event);
-              }}
-              // Not the webview's own drag: it carries the page's selected text out of the app, which
-              // after ⌘A spans every item, and it cuts these drags short.
-              onDragStart={(event) => event.preventDefault()}
-              // A click on empty space clears the selection, as in Finder. Clicks in the item menus
-              // reach here too, through React, but happen outside this element.
-              onClick={(event) => {
-                const { currentTarget, target } = event;
-                if (
-                  currentTarget.contains(target) &&
-                  !target.closest('[role="option"]')
-                )
-                  setSelection(NO_SELECTION);
-              }}
-              className="h-[calc(100vh-80px)] overflow-auto select-none"
-            >
-              <TabsPanel value="grid" className="overflow-y-auto">
-                <GridView {...viewProps} />
-              </TabsPanel>
-              <TabsPanel value="list">
-                <ListView {...viewProps} />
-              </TabsPanel>
-            </main>
-          )}
+                    <AddFolderModal onCreate={handleCreateFolder}>
+                      <Button variant="outline">
+                        <Hugeicons icon={FolderAddIcon} />
+                        Add Folder
+                      </Button>
+                    </AddFolderModal>
+                  </div>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <main
+                ref={itemsArea}
+                onPointerDown={(event) => {
+                  startDrag(event);
+                  startRect(event);
+                }}
+                // Not the webview's own drag: it carries the page's selected text out of the app, which
+                // after ⌘A spans every item, and it cuts these drags short.
+                onDragStart={(event) => event.preventDefault()}
+                // A click on empty space clears the selection, as in Finder. Clicks in the item menus
+                // reach here too, through React, but happen outside this element.
+                onClick={(event) => {
+                  const { currentTarget, target } = event;
+                  if (
+                    currentTarget.contains(target) &&
+                    !target.closest('[role="option"]')
+                  )
+                    setSelection(NO_SELECTION);
+                }}
+                className="h-[calc(100vh-80px)] overflow-auto select-none"
+              >
+                <TabsPanel value="grid" className="overflow-y-auto">
+                  <GridView {...viewProps} />
+                </TabsPanel>
+                <TabsPanel value="list">
+                  <ListView {...viewProps} />
+                </TabsPanel>
+              </main>
+            )}
+            {fileDrop !== null && (
+              <div className="absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-info/64 bg-info/8 pointer-events-none">
+                <p className="flex items-center gap-2 rounded-lg border bg-background px-3 py-1.5 text-sm text-foreground shadow-sm">
+                  <Hugeicons icon={Upload01Icon} className="size-4" />
+                  Drop to upload to
+                  <span className="font-medium text-info -ml-1">
+                    {items.find((i) => i.id === fileDrop)?.name ??
+                      currentFolderName}
+                  </span>
+                </p>
+              </div>
+            )}
+          </div>
           {isSearching ? (
             <SearchScope
               query={searchText}
